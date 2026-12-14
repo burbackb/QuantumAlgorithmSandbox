@@ -1,0 +1,38 @@
+# Compare the identity to three successive reflection guesses.
+# Align their rotation bits, then interfere the row bit. Outcome 1 excludes
+# the guess. Outcome 0 is ambiguous; this candidate accepts it immediately.
+quantum Test0(f) {
+  QReg[3] group = (|000> + |100>) / sqrt(2)
+  QReg[2] label = |00>
+  query f(group, label)
+  apply H to group[0]
+  readout group[0] as UInt1
+}
+
+quantum Test1(f) {
+  QReg[3] group = (|000> + |101>) / sqrt(2)
+  QReg[2] label = |00>
+  query f(group, label)
+  apply CX to (group[0], group[2])
+  apply H to group[0]
+  readout group[0] as UInt1
+}
+
+quantum Test2(f) {
+  QReg[3] group = (|000> + |110>) / sqrt(2)
+  QReg[2] label = |00>
+  query f(group, label)
+  apply CX to (group[0], group[1])
+  apply H to group[0]
+  readout group[0] as UInt1
+}
+
+candidate D4PairTests for Dihedral4Reflection {
+  a = sample Test0(f)
+  if a == 0 { return 0 }
+  b = sample Test1(f)
+  if b == 0 { return 1 }
+  c = sample Test2(f)
+  if c == 0 { return 2 }
+  return 3
+}

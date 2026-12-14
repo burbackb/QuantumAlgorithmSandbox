@@ -1,0 +1,65 @@
+# Trial 2. Let the first readout choose the support of the second query.
+# Probe only the even inputs. In |abc>, a and b encode the choice
+# among 0,2,4,6 and c stays zero. The label register is never read.
+Unitary[2] EvenContrasts = AmplitudeRule {
+  out[0] = (in[0] + in[1] + in[2] + in[3]) / 2
+  out[1] = (in[0] - in[1] + in[2] - in[3]) / 2
+  out[2] = (in[0] - in[2]) / sqrt(2)
+  out[3] = (in[1] - in[3]) / sqrt(2)
+}
+
+# The output index selects a difference between two residue classes
+# modulo 2, 4, or 8. Row zero keeps the common component.
+Unitary[3] ResidueContrasts = AmplitudeRule {
+  out[0] = sum(x in 0..7, in[x]) / sqrt(8)
+  out[1] = sum(t in 0..3, in[2*t] - in[2*t+1]) / sqrt(8)
+  for s in 0..1 {
+    out[2+s] = (in[s] + in[s+4] - in[s+2] - in[s+6]) / 2
+  }
+  for s in 0..3 {
+    out[4+s] = (in[s] - in[s+4]) / sqrt(2)
+  }
+}
+
+quantum EvenProbe(f) {
+  QReg[3] address = (|000> + |010> + |100> + |110>) / 2
+  QReg[4] label = |0000>
+  query f(address, label)
+  apply ToGate(EvenContrasts) to (address[0], address[1])
+  readout address as UInt3
+}
+
+# The middle outcome leaves only 4 and 8. Compare |0>|f(0)> with
+# |4>|f(4)>. Equal labels cancel in the minus port; distinct labels
+# reach that port with probability one half.
+quantum PairProbe(f) {
+  QReg[3] address = (|000> + |100>) / sqrt(2)
+  QReg[4] label = |0000>
+  query f(address, label)
+  apply H to address[0]
+  readout address as UInt3
+}
+
+quantum AllAddresses(f) {
+  QReg[3] address = |000>
+  QReg[4] label = |0000>
+  apply H @ H @ H to address
+  query f(address, label)
+  apply ToGate(ResidueContrasts) to address
+  readout address as UInt3
+}
+
+candidate AdaptiveContrasts for Period8 {
+  first = sample EvenProbe(f)
+  if first >= 4 { return 8 }
+  if first == 2 {
+    pair = sample PairProbe(f)
+    if pair == 4 { return 8 }
+    return 4
+  }
+  detail = sample AllAddresses(f)
+  if detail >= 4 { return 8 }
+  if detail >= 2 { return 4 }
+  if detail == 1 { return 2 }
+  return 1
+}

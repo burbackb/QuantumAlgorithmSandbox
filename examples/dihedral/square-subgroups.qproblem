@@ -1,0 +1,31 @@
+# Recover any subgroup H of the eight symmetries of a square.
+# g = 4*b+x represents R^x F^b. Labels agree exactly on left cosets gH.
+# Return the membership mask sum(2^g for g in H). Bit zero is the identity.
+# The trivial subgroup has mask 1, all rotations 15, and the whole group 255.
+problem SquareSubgroups {
+  given oracle f : 0..7 -> 0..7 up to relabeling
+  let row(g) = g div 4
+  let rot(g) = g mod 4
+  let product(g,h) {
+    let rotation = (rot(g) + (1 - 2*row(g))*rot(h) + 4) mod 4
+    return 4 * xor(row(g), row(h)) + rotation
+  }
+
+  # In a finite group a subset containing the identity and closed under
+  # multiplication is a subgroup.
+  let closed(m,g,h) = bit(m,g) == 0 or bit(m,h) == 0 or bit(m,product(g,h))
+  find mask in 1..255 where bit(mask,0) and all(g in 0..7, all(h in 0..7, closed(mask,g,h)))
+
+  # Give every member of gH the same label: the least element of that coset.
+  f(g) {
+    let least = g
+    for h in 0..7 {
+      if bit(mask, h) {
+        least = min(least, product(g,h))
+      }
+    }
+    return least
+  }
+  success >= 1
+  calls to f <= 18
+}

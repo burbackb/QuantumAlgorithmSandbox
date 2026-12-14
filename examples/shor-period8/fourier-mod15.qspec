@@ -1,0 +1,34 @@
+# One run of FourierSample on the period-four instance of Period8.
+# fourier.qcandidate defines the classical decision across two independent runs.
+# For r = 4 the readouts are 000, 010, 100, 110 with equal probability.
+# Their reduced denominators are 1, 4, 2, 4; take the LCM of two fresh draws.
+QReg[3] count = |000>
+QReg[4] work = |0000>
+visualize { mode: enumerated }
+
+# Reversible XOR oracle for f(x) = 2^x mod 15. Only the two low exponent bits
+# matter. Local wires 0,1 are those bits; 2,3,4,5 are the four work bits.
+# Visit addresses 11,10,00,01, toggle the corresponding residue bit, then
+# restore the address. This implements |x>|z> -> |x>|z xor f(x)> for any z.
+Gate[6] Eval15 = CCX on [0,1,2]
+  >> X on 1 >> CCX on [0,1,3]
+  >> X on 0 >> CCX on [0,1,5]
+  >> X on 1 >> CCX on [0,1,4]
+  >> X on 0
+
+Unitary[3] InverseFourier8 = AmplitudeRule {
+  for y in 0..7 {
+    out[y] = sum(x in 0..7, exp(-i * tau * x * y / 8) * in[x]) / sqrt(8)
+  }
+}
+
+apply H @ H @ H to count
+apply Eval15 to (count[1], count[2], work)
+apply ToGate(InverseFourier8) to count
+
+Bit high
+Bit middle
+Bit low
+measure count[0] -> high
+measure count[1] -> middle
+measure count[2] -> low

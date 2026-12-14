@@ -1,0 +1,30 @@
+# Query the identity to store its label. The two later XOR queries enclose
+# a phase flip on |0...0>. Their net effect on |1,x>|f(identity)> is a
+# minus sign exactly when f(R^x F) equals f(identity), i.e. x = s.
+Unitary[3] FlipZero = AmplitudeRule {
+  out[0] = (-1) * in[0]
+  for x in 1..7 { out[x] = in[x] }
+}
+
+# Reflect the amplitudes about their mean in the reflection row.
+Unitary[3] Diffuse = AmplitudeRule {
+  for y in 0..7 { out[y] = sum(x in 0..7, in[x]) * 2 / 8 - in[y] }
+}
+
+quantum AmplifyMatch(f) {
+  QReg[4] group = |0000>
+  QReg[3] label = |000>
+  query f(group, label)
+  apply X to group[0]
+  apply H @ H @ H to (group[1], group[2], group[3])
+  query f(group, label)
+  apply ToGate(FlipZero) to label
+  query f(group, label)
+  apply ToGate(Diffuse) to (group[1], group[2], group[3])
+  readout group as UInt4
+}
+
+candidate D8AmplifyMatch for Dihedral8Reflection {
+  measured = sample AmplifyMatch(f)
+  return measured mod 8
+}

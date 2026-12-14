@@ -1,0 +1,92 @@
+# Trial 3. Adaptive comparison of residue classes for Period8.
+# After each query the state is a sum of |x>|f(x)> terms. Amplitudes
+# from two addresses interfere precisely when their work labels agree.
+# Nothing in the computation uses the numerical value of those labels.
+# Probe only the even inputs. In |abc>, a and b encode the choice
+# among 0,2,4,6 and c stays zero. The label register is never read.
+Unitary[2] EvenContrasts = AmplitudeRule {
+  out[0] = (in[0] + in[1] + in[2] + in[3]) / 2
+  out[1] = (in[0] - in[1] + in[2] - in[3]) / 2
+  out[2] = (in[0] - in[2]) / sqrt(2)
+  out[3] = (in[1] - in[3]) / sqrt(2)
+}
+
+# The output index selects a difference between two residue classes
+# modulo 2, 4, or 8. Row zero keeps the common component.
+Unitary[3] ResidueContrasts = AmplitudeRule {
+  out[0] = sum(x in 0..7, in[x]) / sqrt(8)
+  out[1] = sum(t in 0..3, in[2*t] - in[2*t+1]) / sqrt(8)
+  for s in 0..1 {
+    out[2+s] = (in[s] + in[s+4] - in[s+2] - in[s+6]) / 2
+  }
+  for s in 0..3 {
+    out[4+s] = (in[s] - in[s+4]) / sqrt(2)
+  }
+}
+
+# For r=1 or 2, row 4 is dark because f(0)=f(4). For r=1 the
+# entire amplitude is in row 0. For r=2 half the probability is in
+# row 0 and half in row 1. Split the common row between answers 1 and 2.
+# If p goes to answer 1, success is p for r=1 and 1/2+(1-p)/2 for r=2.
+# Equating them gives p=2/3. Mixing two orthogonal rows is unitary.
+Unitary[3] SplitCommon = AmplitudeRule {
+  out[0] = sqrt(2/3) * in[0] + in[4] / sqrt(3)
+  out[4] = in[0] / sqrt(3) - sqrt(2/3) * in[4]
+  for s in 1..3 {
+    out[s] = in[s]
+    out[4+s] = in[4+s]
+  }
+}
+
+quantum EvenProbe(f) {
+  QReg[3] address = (|000> + |010> + |100> + |110>) / 2
+  QReg[4] label = |0000>
+  query f(address, label)
+  apply ToGate(EvenContrasts) to (address[0], address[1])
+  readout address as UInt3
+}
+
+# The middle outcome leaves only 4 and 8. Compare |0>|f(0)> with
+# |4>|f(4)>. Equal labels cancel in the minus port; distinct labels
+# reach that port with probability one half.
+quantum PairProbe(f) {
+  QReg[3] address = (|000> + |100>) / sqrt(2)
+  QReg[4] label = |0000>
+  query f(address, label)
+  apply H to address[0]
+  readout address as UInt3
+}
+
+quantum AllAddresses(f) {
+  QReg[3] address = |000>
+  QReg[4] label = |0000>
+  apply H @ H @ H to address
+  query f(address, label)
+  apply ToGate(ResidueContrasts) to address
+  apply ToGate(SplitCommon) to address
+  readout address as UInt3
+}
+
+# For r=4 the first probe certifies at least 4 half the time. The pair
+# then has equal labels and returns 4 with certainty. Otherwise the
+# all-address probe sees detail 2 or 3 half the time: 1/2 + 1/2 * 1/2 = 3/4.
+# For r=8 the four even labels are orthogonal. The first probe stops on
+# half the runs, selects PairProbe on 1/4 and AllAddresses on 1/4.
+# The pair succeeds with probability 1/2. On all eight addresses the
+# reduced address state is I/8, so outputs 5,6,7 together have weight 3/8.
+# Total success for r=8 is 1/2 + (1/4)(1/2) + (1/4)(3/8) = 23/32.
+candidate BalancedResidueProbe for Period8 {
+  first = sample EvenProbe(f)
+  if first >= 4 { return 8 }
+  if first == 2 {
+    pair = sample PairProbe(f)
+    if pair == 4 { return 8 }
+    return 4
+  }
+  detail = sample AllAddresses(f)
+  if detail == 4 { return 2 }
+  if detail >= 5 { return 8 }
+  if detail >= 2 { return 4 }
+  if detail == 1 { return 2 }
+  return 1
+}

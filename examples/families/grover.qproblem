@@ -1,0 +1,10 @@
+# One marked address among 2^n. The goal is its index.
+problem UniqueSearch {
+  size n preview 3
+  given oracle f : UInt[n] -> UInt[1]
+  find marked in 0..2^n - 1
+  f(x) = x == marked
+  success >= 2/3
+  calls to f <= 2^((n + 1) div 2)
+  prove f(marked) == 1
+}

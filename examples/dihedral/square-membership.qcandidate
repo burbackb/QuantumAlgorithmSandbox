@@ -1,0 +1,116 @@
+# Test g in H by comparing f(g) to f(identity), independently of their labels.
+# The first query stores f(identity). Prepare (|0> + |g>)/sqrt(2). The next
+# query, FlipZero and inverse query negate the paths whose labels match it.
+# If g is in H both paths change sign, otherwise only |0> changes sign.
+# Undo the preparation. The measured bit is 0 for a member, 1 for a nonmember.
+Unitary[3] FlipZero = AmplitudeRule {
+  out[0] = (-1) * in[0]
+  for x in 1..7 { out[x] = in[x] }
+}
+
+quantum TestRotation(f) {
+  QReg[3] group = |000>
+  QReg[3] label = |000>
+  query f(group, label)
+  apply H to group[2]
+  query f(group, label)
+  apply ToGate(FlipZero) to label
+  query f(group, label)
+  apply H to group[2]
+  readout group[2] as UInt1
+}
+
+quantum TestHalfTurn(f) {
+  QReg[3] group = |000>
+  QReg[3] label = |000>
+  query f(group, label)
+  apply H to group[1]
+  query f(group, label)
+  apply ToGate(FlipZero) to label
+  query f(group, label)
+  apply H to group[1]
+  readout group[1] as UInt1
+}
+
+quantum TestF(f) {
+  QReg[3] group = |000>
+  QReg[3] label = |000>
+  query f(group, label)
+  apply H to group[0]
+  query f(group, label)
+  apply ToGate(FlipZero) to label
+  query f(group, label)
+  apply H to group[0]
+  readout group[0] as UInt1
+}
+
+quantum TestRF(f) {
+  QReg[3] group = |000>
+  QReg[3] label = |000>
+  query f(group, label)
+  apply H to group[0]
+  apply CX to (group[0], group[2])
+  query f(group, label)
+  apply ToGate(FlipZero) to label
+  query f(group, label)
+  apply CX to (group[0], group[2])
+  apply H to group[0]
+  readout group[0] as UInt1
+}
+
+quantum TestR2F(f) {
+  QReg[3] group = |000>
+  QReg[3] label = |000>
+  query f(group, label)
+  apply H to group[0]
+  apply CX to (group[0], group[1])
+  query f(group, label)
+  apply ToGate(FlipZero) to label
+  query f(group, label)
+  apply CX to (group[0], group[1])
+  apply H to group[0]
+  readout group[0] as UInt1
+}
+
+quantum TestR3F(f) {
+  QReg[3] group = |000>
+  QReg[3] label = |000>
+  query f(group, label)
+  apply H to group[0]
+  apply CX to (group[0], group[1])
+  apply CX to (group[0], group[2])
+  query f(group, label)
+  apply ToGate(FlipZero) to label
+  query f(group, label)
+  apply CX to (group[0], group[2])
+  apply CX to (group[0], group[1])
+  apply H to group[0]
+  readout group[0] as UInt1
+}
+
+# The smallest rotation step d is 1, 2 or 4. Reflection exponents in H
+# are either absent or a single residue class modulo d.
+candidate SquareMembership for SquareSubgroups {
+  r = sample TestRotation(f)
+  if r == 0 {
+    a = sample TestF(f)
+    if a == 0 { return 255 }
+    return 15
+  }
+  h = sample TestHalfTurn(f)
+  a = sample TestF(f)
+  if h == 0 {
+    if a == 0 { return 85 }
+    b = sample TestRF(f)
+    if b == 0 { return 165 }
+    return 5
+  }
+  if a == 0 { return 17 }
+  b = sample TestRF(f)
+  if b == 0 { return 33 }
+  c = sample TestR2F(f)
+  if c == 0 { return 65 }
+  d = sample TestR3F(f)
+  if d == 0 { return 129 }
+  return 1
+}

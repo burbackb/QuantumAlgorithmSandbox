@@ -1,0 +1,4 @@
+[
+  "predicate zero(value) = value == 0",
+  "predicate period(g, step) = forall x in domain(g): g(x - step) == g(x)"
+]

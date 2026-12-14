@@ -1,0 +1,26 @@
+# Query the identity to store its label. The two later XOR queries enclose
+# a phase flip on |0...0>. Their net effect on |1,x>|f(identity)> is a
+# minus sign exactly when f(R^x F) equals f(identity), i.e. x = s.
+Unitary[3] FlipZero = AmplitudeRule {
+  out[0] = (-1) * in[0]
+  for x in 1..7 { out[x] = in[x] }
+}
+
+# Trial without a mixer. The relative phase alone is invisible to readout.
+
+quantum MarkMatch(f) {
+  QReg[4] group = |0000>
+  QReg[3] label = |000>
+  query f(group, label)
+  apply X to group[0]
+  apply H @ H @ H to (group[1], group[2], group[3])
+  query f(group, label)
+  apply ToGate(FlipZero) to label
+  query f(group, label)
+  readout group as UInt4
+}
+
+candidate D8MarkMatch for Dihedral8Reflection {
+  measured = sample MarkMatch(f)
+  return measured mod 8
+}

@@ -1,0 +1,36 @@
+# Shor period finding for f(x) = 2^x mod 15
+# Wires are ordered from most to least significant in each register.
+QReg[3] count = |000>
+QReg[4] work = |0001>
+visualize { mode: enumerated }
+
+# Multiplying a four-bit residue by 2 modulo 15 rotates its bits left.
+# The spare basis state |1111> maps to itself, making the map reversible.
+Unitary DoubleMod15 = BasisAction { |a>|b>|c>|d> -> |b>|c>|d>|a> }
+Gate Double = ToGate(DoubleMod15)
+Gate Mul2 = control(Double)
+Gate Mul4 = control(Double >> Double)
+
+# Prepare a uniform superposition of exponents and compute |x>|2^x mod 15>.
+apply H @ H @ H to count
+apply Mul2 to (count[2], work)
+apply Mul4 to (count[1], work)
+# count[0] has weight 4. Its multiplier is 2^4 mod 15 = 1.
+
+# Three-qubit inverse Fourier transform, with the wire reversal included.
+Gate[3] IQFT = SWAP on [0,2]
+  >> H on 2
+  >> control(P(-pi/2)) on [1,2]
+  >> H on 1
+  >> control(P(-pi/4)) on [0,2]
+  >> control(P(-pi/2)) on [0,1]
+  >> H on 0
+apply IQFT to count
+
+# Read the three-bit frequency sample from most to least significant bit.
+Bit high
+Bit middle
+Bit low
+measure count[0] -> high
+measure count[1] -> middle
+measure count[2] -> low

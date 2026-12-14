@@ -1,0 +1,14 @@
+# Querying into |-> gives each address x the phase (-1)^f(x).
+# The final H measures whether the phases of the two addresses agree.
+quantum ComparePhases(f) {
+  Qubit address = (|0> + |1>) / sqrt(2)
+  Qubit target = (|0> - |1>) / sqrt(2)
+  query f(address, target)
+  apply H to address
+  readout address as UInt1
+}
+
+candidate Deutsch for BooleanParity {
+  parity = sample ComparePhases(f)
+  return parity
+}

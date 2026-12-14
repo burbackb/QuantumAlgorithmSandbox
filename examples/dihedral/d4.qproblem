@@ -1,0 +1,16 @@
+# D_4 has 8 elements. R is rotation by one vertex and F is a fixed reflection.
+# Address |0,x> is R^x and |1,x> is R^x F. The row bit comes first.
+# H_s = {1, R^s F}. Its left cosets pair |0,x> with |1,(x+s) mod 4>.
+# f assigns a different, arbitrary label to each pair. Return the index s.
+problem Dihedral4Reflection {
+  given oracle f : 0..7 -> 0..3 up to relabeling
+  find s in 0..3
+
+  f(g) {
+    let x = g mod 4
+    if g < 4 { return x }
+    return (x - s + 4) mod 4
+  }
+  success >= 2/3
+  calls to f <= 3
+}

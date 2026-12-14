@@ -1,0 +1,22 @@
+# n and d are inputs to the Lean statement. Preview values only drive the simulator.
+# Preview d = 2 to see a mismatch with probability 1/2. This shift violates the promise.
+# Check with Lean 4 on PATH: npm run proof -- examples/shift-witness-family.qspec
+circuit ShiftWitness {
+  size n preview 3
+  nat d preview 4
+  Qubit probe = uniform
+  QReg[n] address = uniform
+  QReg[2] label = zero
+  # Edit the preview function, or use preview problem(Period8, 4) to take
+  # the representative oracle for r = 4 from the selected Candidates problem.
+  # Lean quantifies over every f of this type in either case.
+  oracle f : address -> label preview (x) = x mod 4
+  # Addresses are bit vectors. Subtraction wraps at the address width.
+  predicate period(g, step) = forall x in domain(g): g(x - step) == g(x)
+
+  query f(address, label)
+  apply ControlledShift(d) to (probe, address)
+  apply H to probe
+  measure probe -> mismatch
+  prove mismatch == 0 when period(f, d)
+}

@@ -1,0 +1,12 @@
+# Shor-style cyclic period finding on 2^n addresses, with r dividing 2^n.
+# Distinct residues have distinct arbitrary labels. Return the least period.
+problem CyclicPeriod {
+  size n preview 3
+  given oracle f : UInt[n] -> UInt[n] up to relabeling
+  find r in 1..2^n where (2^n mod r) == 0
+  f(x) = x mod r
+  success >= 2/3
+  calls to f <= 2
+  predicate period(g, step) = forall x in domain(g): g(x + step) == g(x)
+  prove period(f, r)
+}

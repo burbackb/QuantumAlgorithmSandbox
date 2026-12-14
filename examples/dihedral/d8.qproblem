@@ -1,0 +1,16 @@
+# D_8 has 16 elements. R is rotation by one vertex and F is a fixed reflection.
+# Address |0,x> is R^x and |1,x> is R^x F. The row bit comes first.
+# H_s = {1, R^s F}. Its left cosets pair |0,x> with |1,(x+s) mod 8>.
+# f assigns a different, arbitrary label to each pair. Return the index s.
+problem Dihedral8Reflection {
+  given oracle f : 0..15 -> 0..7 up to relabeling
+  find s in 0..7
+
+  f(g) {
+    let x = g mod 8
+    if g < 8 { return x }
+    return (x - s + 8) mod 8
+  }
+  success >= 2/3
+  calls to f <= 3
+}

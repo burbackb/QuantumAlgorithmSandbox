@@ -1,0 +1,14 @@
+# Both candidates receive only the oracle f.
+# An instance from Shor period finding is f(x) = 2^x mod 15:
+#   x    0  1  2  3  4  5  6  7
+#   f    1  2  4  8  1  2  4  8      answer 4
+# Any distinct labels in 0..15 are allowed for the r residue classes.
+problem Period8 {
+  given oracle f : 0..7 -> 0..15 up to relabeling
+  find r in {1, 2, 4, 8}
+
+  f(x) = x mod r
+
+  success >= 2/3
+  calls to f <= 2
+}

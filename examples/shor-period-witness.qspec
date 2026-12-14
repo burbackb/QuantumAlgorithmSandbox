@@ -1,0 +1,71 @@
+# Test a candidate shift on the full Shor function state for 2^x mod 15.
+# One probe qubit labels two coherent alternatives: leave x alone or shift it.
+# Read a shadow lane as |probe>_P |count>_C |work>_W (1, 3, and 4 bits).
+# The probe starts in |+>_P = (|0>_P + |1>_P)/sqrt(2), the count is uniform
+# over x = 0..7, and the work register starts in |0001>_W.
+State Plus = (|0> + |1>) / sqrt(2)
+Qubit probe = Plus
+QReg[3] count = Plus @ Plus @ Plus
+QReg[4] work = |0001>
+visualize { mode: enumerated }
+
+Unitary Double = BasisAction { |a,b,c,d> -> |b,c,d,a> }
+apply ToGate(control(Double)) to (count[2], work)
+apply ToGate(control(Double * Double)) to (count[1], work)
+
+# Each exponent x now carries its work label f(x) = 2^x mod 15. Grouping
+# terms by work label, the count-work state |Psi>_CW is 1/sqrt(8) times
+#     (|000>_C + |100>_C) |0001>_W
+#   + (|001>_C + |101>_C) |0010>_W
+#   + (|010>_C + |110>_C) |0100>_W
+#   + (|011>_C + |111>_C) |1000>_W.
+# In every row the two exponents differ by four. The full state here is
+# |+>_P |Psi>_CW.
+
+# Cyclic addition acts on count alone. The work labels travel with the
+# corresponding amplitudes. Their overlap records which labels match.
+Unitary Next = BasisAction {
+  |000> -> |001>   |001> -> |010>   |010> -> |011>   |011> -> |100>
+  |100> -> |101>   |101> -> |110>   |110> -> |111>   |111> -> |000>
+}
+Unitary ShiftTwo = Next * Next
+Unitary ShiftFour = ShiftTwo * ShiftTwo
+Unitary Candidate = ShiftTwo
+# For candidate d, the controlled shift acts on each branch as follows:
+#   |0>_P |x>_C |f(x)>_W  ->  |0>_P |x>_C           |f(x)>_W
+#   |1>_P |x>_C |f(x)>_W  ->  |1>_P |(x+d) mod 8>_C |f(x)>_W
+# The shifted ket still carries f(x). Call that shifted count-work state
+# |Psi_d>_CW. After this line the joint state is
+#   (|0>_P |Psi>_CW + |1>_P |Psi_d>_CW) / sqrt(2).
+apply ToGate(control(Candidate)) to (probe, count)
+
+# Design the readout from the desired failure signal. A matching pair
+# should disappear from probe=1. The sum row completes the unitary.
+Unitary[1] Compare = AmplitudeRule {
+  out[0] = (in[0] + in[1]) / sqrt(2)
+  out[1] = (in[0] - in[1]) / sqrt(2)
+}
+apply ToGate(Compare) to probe
+
+# Collecting terms by probe value gives the full state before measurement:
+#     |0>_P (|Psi>_CW + |Psi_d>_CW) / 2
+#   + |1>_P (|Psi>_CW - |Psi_d>_CW) / 2.
+# Two arrows can cancel only when both their count and work labels match.
+#
+# With ShiftTwo, inspect count 000. The unshifted branch carries f(0) = 1.
+# The shifted branch arrives from x = 6 and carries f(6) = 4. Together the
+# probe-1, count-000 lanes hold
+#   |1>_P |000>_C (|0001>_W - |0100>_W) / sqrt(32).
+# These are distinct work lanes, each with probability 1/32. All eight
+# count values have such a mismatch, so Pr(mismatch = 1) = 8 * 2/32 = 1/2.
+#
+# With ShiftFour, the shift exchanges the two count kets in each row of
+# |Psi>_CW above. Thus |Psi_4>_CW = |Psi>_CW, and Compare leaves
+# |0>_P |Psi>_CW. Every probe-1 lane cancels. A measured 1 therefore
+# rules out the candidate. A single 0 is also possible for a wrong shift.
+
+# Inspect Compare before measurement. For output |1>|000>|0001>, shift 2
+# leaves one incoming amplitude; shift 4 supplies two that cancel.
+# Change Candidate above to ShiftFour and inspect the same lane again.
+Bit mismatch
+measure probe -> mismatch

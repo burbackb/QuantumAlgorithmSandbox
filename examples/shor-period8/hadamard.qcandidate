@@ -1,0 +1,22 @@
+# Hadamard sampling candidate for period8.qproblem.
+# Inspect HadamardSample in Candidates to open this block for a selected period.
+quantum HadamardSample(f) {
+  QReg[3] count = |000>
+  QReg[4] work = |0000>
+  apply H @ H @ H to count
+  query f(count, work)
+  apply H @ H @ H to count
+  readout count as UInt3
+}
+
+candidate HadamardRange for Period8 {
+  z1 = sample HadamardSample(f)
+  z2 = sample HadamardSample(f)
+  largest = max(z1, z2)
+
+  # Return the smallest power of two strictly greater than largest.
+  if largest >= 4 { return 8 }
+  if largest >= 2 { return 4 }
+  if largest >= 1 { return 2 }
+  return 1
+}

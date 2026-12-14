@@ -1,0 +1,25 @@
+# Two-qubit Grover search among four items, with |11> marked.
+QReg[2] q
+State initial = |0>|0>
+q = initial
+
+# Place amplitude 1/2 on each of the four candidates.
+Gate Spread = H @ H
+Unitary Identity = ToUnitary(I @ I)
+
+# The oracle reverses the sign of the marked amplitude.
+Matrix Marked = |11><11|
+Gate Oracle = ToGate(Identity - 2 * Marked)
+
+# Reflect about the uniform state by changing to the Hadamard basis,
+# reflecting about |00>, then changing back.
+Gate ReflectZero = ToGate(2 * |00><00| - Identity)
+Gate Diffuse = Spread >> ReflectZero >> Spread
+
+apply Spread to q
+apply Oracle to q
+apply Diffuse to q
+
+# The final shadow shows |11> with amplitude 1. Measuring gives 11.
+State result = ToUnitary(Spread >> Oracle >> Diffuse) * initial
+assert AmplitudeOf(result, |1>|1>) == 1

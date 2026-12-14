@@ -1,0 +1,26 @@
+# Trial 1. Same-label differences cancel. A difference across a gap of
+# four certifies r=8; a difference between the two even-address pairs
+# certifies r>=4. Guess r=1 when no contrast is seen.
+# Probe only the even inputs. In |abc>, a and b encode the choice
+# among 0,2,4,6 and c stays zero. The label register is never read.
+Unitary[2] EvenContrasts = AmplitudeRule {
+  out[0] = (in[0] + in[1] + in[2] + in[3]) / 2
+  out[1] = (in[0] - in[1] + in[2] - in[3]) / 2
+  out[2] = (in[0] - in[2]) / sqrt(2)
+  out[3] = (in[1] - in[3]) / sqrt(2)
+}
+
+quantum EvenProbe(f) {
+  QReg[3] address = (|000> + |010> + |100> + |110>) / 2
+  QReg[4] label = |0000>
+  query f(address, label)
+  apply ToGate(EvenContrasts) to (address[0], address[1])
+  readout address as UInt3
+}
+
+candidate EvenOnly for Period8 {
+  first = sample EvenProbe(f)
+  if first >= 4 { return 8 }
+  if first == 2 { return 4 }
+  return 1
+}

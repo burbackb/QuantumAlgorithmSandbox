@@ -1,0 +1,59 @@
+# Shor period finding on the state space: a = 2, N = 15.
+# Basis order is |exponent>|residue>, with 3 counting bits and 4 work bits.
+# Open shor-cancellations.qspec to inspect the Fourier parity split across all seven wires.
+State Plus = (|0> + |1>) / sqrt(2)
+State Clock = Plus @ Plus @ Plus
+Unitary Id = |0><0| + |1><1|
+Unitary IdWork = Id @ Id @ Id @ Id
+
+# Double = sum_b |2b mod 15><b| for b = 0..14, plus |15><15|.
+# A bra selects the incoming residue. Its ket gives the outgoing residue.
+Unitary Double =
+    |0000><0000| + |0010><0001| + |0100><0010| + |0110><0011|
+  + |1000><0100| + |1010><0101| + |1100><0110| + |1110><0111|
+  + |0001><1000| + |0011><1001| + |0101><1010| + |0111><1011|
+  + |1001><1100| + |1011><1101| + |1101><1110| + |1111><1111|
+Unitary Times2 = control(Double)
+# count[1] controls multiplication by four. Id passes count[2] through.
+Unitary Times4 = control(Id @ (Double * Double))
+
+# The inverse Fourier matrix has entry w^(y*x)/sqrt(8) at row y, column x.
+# Powers repeat every 8 entries, with w^2 = -i and w^4 = -1.
+Amplitude w = exp(-i * tau / 8)
+Unitary InverseFourier = Matrix([
+  [   1,    1,    1,    1,    1,    1,    1,    1],
+  [   1,    w,   -i, -i*w,   -1,   -w,    i,  i*w],
+  [   1,   -i,   -1,    i,    1,   -i,   -1,    i],
+  [   1, -i*w,    i,    w,   -1,  i*w,   -i,   -w],
+  [   1,   -1,    1,   -1,    1,   -1,    1,   -1],
+  [   1,   -w,   -i,  i*w,   -1,    w,    i, -i*w],
+  [   1,    i,   -1,   -i,    1,    i,   -1,   -i],
+  [   1,  i*w,    i,   -w,   -1, -i*w,   -i,    w]
+]) / sqrt(8)
+
+# Evolve the complete seven-qubit state. The leading counting bit has weight 4,
+# and multiplication by 2^4 mod 15 is the identity.
+State initial = Clock @ |0001>
+State afterTwo = ((Id @ Id) @ Times2) * initial
+State powers = (Id @ Times4) * afterTwo
+State spectrum = (InverseFourier @ IdWork) * powers
+assert AmplitudeOf(powers, |011>|1000>) == 1 / sqrt(8)
+assert AmplitudeOf(spectrum, |000>|0001>) == 1 / 4
+assert AmplitudeOf(spectrum, |010>|0010>) == -i / 4
+
+# Draw the same evolution in the shadow, leaving untouched wires implicit.
+QReg[3] count = Clock
+QReg[4] work = |0001>
+visualize { mode: enumerated }
+apply ToGate(Times2) to (count[2], work)
+apply ToGate(Times4) to (count[1], count[2], work)
+apply ToGate(InverseFourier) to count
+
+# Read high, middle, low in that order. Frequencies 000, 010, 100, and
+# 110 each occur with probability 1/4. Peak spacing 2 gives period 8/2 = 4.
+Bit high
+Bit middle
+Bit low
+measure count[0] -> high
+measure count[1] -> middle
+measure count[2] -> low

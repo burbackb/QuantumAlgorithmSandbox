@@ -1,0 +1,27 @@
+# Fourier sampling candidate for period8.qproblem.
+# Inspect FourierSample in Candidates to open this block for a selected period.
+Unitary[3] InverseFourier8 = AmplitudeRule {
+  for y in 0..7 {
+    out[y] = sum(x in 0..7, exp(-i * tau * x * y / 8) * in[x]) / sqrt(8)
+  }
+}
+
+quantum FourierSample(f) {
+  QReg[3] count = |000>
+  QReg[4] work = |0000>
+  apply H @ H @ H to count
+  query f(count, work)
+  apply ToGate(InverseFourier8) to count
+  readout count as UInt3
+}
+
+# A frequency sample y/8, reduced to lowest terms, has denominator dividing r.
+classical denominator(y: UInt3) {
+  return 8 / gcd(y, 8)
+}
+
+candidate FourierLCM for Period8 {
+  y1 = sample FourierSample(f)
+  y2 = sample FourierSample(f)
+  return lcm(denominator(y1), denominator(y2))
+}

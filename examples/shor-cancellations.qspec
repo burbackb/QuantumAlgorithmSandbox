@@ -1,0 +1,58 @@
+# Shor period finding: 2^x mod 15. Basis order is |count>|work>.
+# The inverse Fourier transform is factored by FREQUENCY PARITY.
+# Inspect SplitByParity in Shadow, before the three measurements.
+State Plus = (|0> + |1>) / sqrt(2)
+QReg[3] count = Plus @ Plus @ Plus
+QReg[4] work = |0001>
+visualize { mode: enumerated }
+
+# Modular powers entangle each exponent with its residue. Doubling modulo
+# 15 rotates the four bits left (and fixes the unused residue 15).
+Unitary Double = BasisAction { |a,b,c,d> -> |b,c,d,a> }
+apply ToGate(control(Double)) to (count[2], work)
+apply ToGate(control(Double * Double)) to (count[1], work)
+# count[0] has weight four, and 2^4 mod 15 = 1.
+# Exponents 0..7 now carry work labels 1,2,4,8,1,2,4,8.
+
+# Write x = s + 4b and y = 2k + p. Only b distinguishes x from x+4.
+# For ANY input signal a, the inverse Fourier kernel gives the pair sum
+#   B(s,p,r) = (a(s,r) + (-1)^p a(s+4,r)) / sqrt(2).
+# Here r is the work label. Put the sum in p=0 and the difference in p=1.
+Unitary[3] Parity = AmplitudeRule {
+  for s in 0..3 {
+    out[2*s]   = (in[s] + in[s+4]) / sqrt(2)
+    out[2*s+1] = (in[s] - in[s+4]) / sqrt(2)
+  }
+}
+Gate SplitByParity = ToGate(Parity)
+apply SplitByParity to count
+
+# Shadow at SplitByParity, for work = 0001:
+#   |001>|0001> receives +1/4 and -1/4 from x=0 and x=4.
+#   |000>|0001> receives +1/4 and +1/4 from the same pair.
+# All four work labels are present. Every occupied pair has equal
+# amplitudes, so its difference vanishes. At this point the count bits
+# mean |s,p>; only the last bit is already a frequency bit.
+
+# Finish the exact transform on both parity sectors. With w=exp(-2*pi*i/8),
+#   out(2k+p,r) = sum_s exp(-2*pi*i*k*s/4) * w^(p*s) * B(s,p,r) / 2.
+# The odd sector gets the phase ramp w^s. The even sector passes through.
+Unitary[3] Frequencies = AmplitudeRule {
+  for k in 0..3 {
+    for p in 0..1 {
+      out[2*k+p] = sum(s in 0..3,
+        exp(-i * tau * (2*k+p) * s / 8) * in[2*s+p]) / 2
+    }
+  }
+}
+Gate ResolveWithinParity = ToGate(Frequencies)
+apply ResolveWithinParity to count
+
+# The last frequency bit p is preserved. In this run the count peaks
+# are 000, 010, 100, 110 with probability 1/4 each (peak spacing 8/4).
+Bit high
+Bit middle
+Bit low
+measure count[0] -> high
+measure count[1] -> middle
+measure count[2] -> low

@@ -1,0 +1,11 @@
+# Bit x of the hidden two-bit truth table is the actual oracle output at x.
+# The candidate returns 1 if the two outputs differ and 0 if they agree.
+problem BooleanParity {
+  given oracle f : 0..1 -> 0..1
+  hidden table in 0..3
+
+  f(x) = bit(table, x)
+  accept result when result == xor(bit(table, 0), bit(table, 1))
+  success >= 1
+  calls to f <= 1
+}
