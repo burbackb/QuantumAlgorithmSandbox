@@ -53,7 +53,7 @@ export type Expr = { kind: 'constant'; value: number } | { kind: 'variable'; nam
   | { kind: 'call'; name: string; args: Expr[] } | { kind: 'binary'; op: string; left: Expr; right: Expr }
 const precedence = new Map([['or', 1], ['and', 2], ['>=', 3], ['<=', 3], ['==', 3], ['!=', 3], ['>', 3], ['<', 3],
   ['+', 4], ['-', 4], ['*', 5], ['/', 5], ['div', 5], ['mod', 5], ['^', 6]])
-export const builtins = new Set(['min', 'max', 'gcd', 'lcm', 'bit', 'xor'])
+export const builtins = new Map([['min', 2], ['max', 2], ['gcd', 2], ['lcm', 2], ['bit', 2], ['xor', 2], ['bitLength', 1]])
 
 export type FunctionStatement = { kind: 'let' | 'assign'; name: string; expr: Expr }
   | { kind: 'return'; expr: Expr }
@@ -221,8 +221,12 @@ export function evaluate(expr: Expr, vars: Map<string, number>, helpers: Map<str
       return evaluate(helper.expr, new Map(helper.params.map((name, i) => [name, args[i]])), helpers, fuel, [...stack, expr.name])
     }
     const [a, b] = args
-    if (args.length !== 2) throw new Error(`${expr.name} expects two arguments.`)
+    const arity = builtins.get(expr.name)
+    if (arity !== undefined && args.length !== arity) throw new Error(`${expr.name} expects ${arity} arguments.`)
     switch (expr.name) {
+      case 'bitLength':
+        if (a < 0) throw new Error('bitLength requires a nonnegative integer.')
+        return a === 0 ? 0 : BigInt(a).toString(2).length
       case 'max': return Math.max(a, b)
       case 'bit':
         if (a < 0 || b < 0) throw new Error('bit(value, index) requires nonnegative arguments.')

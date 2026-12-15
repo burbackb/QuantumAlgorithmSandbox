@@ -75,7 +75,7 @@ quantum AllAddresses(f) {
 # The pair succeeds with probability 1/2. On all eight addresses the
 # reduced address state is I/8, so outputs 5,6,7 together have weight 3/8.
 # Total success for r=8 is 1/2 + (1/4)(1/2) + (1/4)(3/8) = 23/32.
-candidate BalancedResidueProbe for Period8 {
+candidate BalancedResidueProbe(f) {
   first = sample EvenProbe(f)
   if first >= 4 { return 8 }
   if first == 2 {

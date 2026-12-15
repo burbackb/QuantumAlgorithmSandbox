@@ -20,7 +20,7 @@ quantum MarkMatch(f) {
   readout group as UInt3
 }
 
-candidate D4MarkMatch for Dihedral4Reflection {
+candidate D4MarkMatch(f) {
   measured = sample MarkMatch(f)
   return measured mod 4
 }

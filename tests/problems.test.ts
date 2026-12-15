@@ -26,6 +26,25 @@ test('a file-defined exact oracle and custom answer rule work through verificati
   assert.equal(checkCandidate(relabeled, source).status, 'Inconclusive')
 })
 
+test('a candidate uses the selected problem and oracle for evaluation and circuit inspection', () => {
+  const source = example('deutsch.qcandidate').replace('Deutsch(f)', 'Deutsch(input)').replace('sample ComparePhases(f)', 'sample ComparePhases(input)')
+  const grover = readFileSync(new URL('../examples/families/grover.qproblem', import.meta.url), 'utf8')
+  const search = parseProblem(grover.replace('preview 3', 'preview 1').replace(/\bf\b/g, 'markedBox'))
+  const parityProblem = parseProblem(parity)
+  for (const candidate of [source, source.replace('Deutsch(input)', 'Deutsch for OldProblem')]) {
+    assert.equal(checkCandidate(parityProblem, candidate).status, 'Pass')
+    const result = checkCandidate(search, candidate)
+    assert.equal(result.status, 'Fail')
+    assert.deepEqual(result.rows.map(r => r.status), ['Fail', 'Pass'])
+    const circuit = quantumCircuitSource(parseCandidate(candidate), search, 'ComparePhases', 0)
+    assert.deepEqual(parseQSpec(circuit).operations.find(op => op.query)?.query?.values, [1, 0])
+    const tooWide = parseProblem(grover)
+    assert.throws(() => checkCandidate(tooWide, candidate), /needs 3 address qubits/)
+    assert.throws(() => quantumCircuitSource(parseCandidate(candidate), tooWide, 'ComparePhases', 0), /needs 3 address qubits/)
+  }
+  assert.throws(() => parseCandidate(source.replace('sample ComparePhases(input)', 'sample ComparePhases(typo)')), /Expected the candidate oracle input/)
+})
+
 test('oracle and helper blocks use fresh scoped variables, bounded loops, and early returns', () => {
   const source = `problem SeveralSteps {
     given oracle box : 0..3 -> 0..7

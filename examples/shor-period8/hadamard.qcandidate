@@ -9,7 +9,7 @@ quantum HadamardSample(f) {
   readout count as UInt3
 }
 
-candidate HadamardRange for Period8 {
+candidate HadamardRange(f) {
   z1 = sample HadamardSample(f)
   z2 = sample HadamardSample(f)
   largest = max(z1, z2)

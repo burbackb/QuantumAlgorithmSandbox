@@ -7,6 +7,8 @@ problem CyclicPeriod {
   f(x) = x mod r
   success >= 2/3
   calls to f <= 2
+  time <= O(n)
+  space <= O(n)
   predicate period(g, step) = forall x in domain(g): g(x + step) == g(x)
   prove period(f, r)
 }

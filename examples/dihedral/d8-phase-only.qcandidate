@@ -20,7 +20,7 @@ quantum MarkMatch(f) {
   readout group as UInt4
 }
 
-candidate D8MarkMatch for Dihedral8Reflection {
+candidate D8MarkMatch(f) {
   measured = sample MarkMatch(f)
   return measured mod 8
 }

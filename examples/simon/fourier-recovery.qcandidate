@@ -1,0 +1,14 @@
+quantum FourierRow(f) {
+  QReg[inputWidth(f)] address = zero
+  QReg[outputWidth(f)] label = zero
+  apply each H to address
+  query f(address, label)
+  apply each H to address
+  readout address as UInt
+}
+
+candidate FourierRecovery(f) {
+  rows = samples FourierRow(f) count inputWidth(f) + 2
+  mask = kernelVector(rows)
+  return mask
+}

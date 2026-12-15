@@ -90,7 +90,7 @@ quantum TestR3F(f) {
 
 # The smallest rotation step d is 1, 2 or 4. Reflection exponents in H
 # are either absent or a single residue class modulo d.
-candidate SquareMembership for SquareSubgroups {
+candidate SquareMembership(f) {
   r = sample TestRotation(f)
   if r == 0 {
     a = sample TestF(f)

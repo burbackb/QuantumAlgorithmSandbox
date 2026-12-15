@@ -27,7 +27,7 @@ quantum Test2(f) {
   readout group[0] as UInt1
 }
 
-candidate D8PairTests for Dihedral8Reflection {
+candidate D8PairTests(f) {
   a = sample Test0(f)
   if a == 0 { return 0 }
   b = sample Test1(f)

@@ -46,7 +46,7 @@ test('oracle tables XOR into an occupied target and UInt readout reports the who
   const program = parseQSpec(text)
   const trace = buildTrace(program, layoutCircuit(program))
   assert.deepEqual(trace.transitions.get(program.operations.at(-1)!)?.readout, { value: 3, probability: 1 })
-  assert.throws(() => parseQSpec(text.replace('[0, 2]', '[0, 4]')), /input and output/)
+  assert.throws(() => parseQSpec(text.replace('[0, 2]', '[0, 4]')), /output does not fit/)
   assert.throws(() => parseQSpec(text.replace('UInt2', 'UInt1')), /UInt2/)
 })
 
@@ -109,13 +109,12 @@ test('conditional samples count calls on each reachable execution path', () => {
   assert.deepEqual(report.rows.map(r => r.status), ['Pass', 'Fail', 'Fail', 'Fail'])
 })
 
-test('invalid promise, unmatched problem, missing preparation and missing return produce diagnostics', () => {
+test('invalid promise, missing preparation and missing return produce diagnostics', () => {
   const legacy = specification.replace(' up to relabeling', '').replace('f(x) = x mod r', 'such that class(x) = x mod r')
   assert.deepEqual(parsePeriodProblem(legacy).tables, problem.tables)
   const quantified = legacy.replace('class(x) = x mod r', 'for all x, y in 0..7: f(x) == f(y) iff x mod r == y mod r')
   assert.deepEqual(parsePeriodProblem(quantified).tables, problem.tables)
   assert.throws(() => parsePeriodProblem(quantified.replace('iff', 'or')), /iff/)
-  assert.throws(() => checkCandidate(problem, hadamard.replace('for Period8', 'for Other')), /Period8/)
   assert.throws(() => checkCandidate(problem, hadamard.replace(' = |0000>', '')), /Prepare both/)
   assert.throws(() => checkCandidate(problem, hadamard.replace('return 1', 'answer = 1')), /return an answer/)
 })

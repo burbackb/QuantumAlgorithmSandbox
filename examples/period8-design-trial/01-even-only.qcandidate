@@ -18,7 +18,7 @@ quantum EvenProbe(f) {
   readout address as UInt3
 }
 
-candidate EvenOnly for Period8 {
+candidate EvenOnly(f) {
   first = sample EvenProbe(f)
   if first >= 4 { return 8 }
   if first == 2 { return 4 }

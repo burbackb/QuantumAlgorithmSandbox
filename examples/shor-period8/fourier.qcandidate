@@ -20,7 +20,7 @@ classical denominator(y: UInt3) {
   return 8 / gcd(y, 8)
 }
 
-candidate FourierLCM for Period8 {
+candidate FourierLCM(f) {
   y1 = sample FourierSample(f)
   y2 = sample FourierSample(f)
   return lcm(denominator(y1), denominator(y2))

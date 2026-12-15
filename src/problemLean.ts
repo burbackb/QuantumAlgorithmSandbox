@@ -1,17 +1,18 @@
 import type { ProblemSpec } from './problems.ts'
 import { leanPredicate } from './proofPredicate.ts'
-import type { Expr } from './specLanguage.ts'
+import type { Expr, Helper } from './specLanguage.ts'
+import { builtins } from './specLanguage.ts'
 
-type Value = { text: string; signed: boolean }
-const nat = (text: string): Value => ({ text, signed: false })
+type Value = { text: string; signed: boolean; positive?: boolean }
+const nat = (text: string, positive = false): Value => ({ text, signed: false, positive })
 const int = (v: Value) => v.signed ? v.text : `(Int.ofNat ${v.text})`
 const asNat = (v: Value) => v.signed ? `(${v.text}).toNat` : v.text
 
 // Translate the integer expressions of the problem, keeping natural-valued
 // expressions in Nat and widening subtraction to Int before evaluating it.
-function translate(e: Expr, vars: Map<string, Value>, spec: ProblemSpec): Value {
-  const sub = (v: Expr) => translate(v, vars, spec)
-  if (e.kind === 'constant') return nat(`(${e.value} : Nat)`)
+function translate(e: Expr, vars: Map<string, Value>, helpers: Map<string, Helper>, total: boolean): Value {
+  const sub = (v: Expr) => translate(v, vars, helpers, total)
+  if (e.kind === 'constant') return nat(`(${e.value} : Nat)`, e.value > 0)
   if (e.kind === 'variable') {
     const v = vars.get(e.name)
     if (!v) throw new Error(`Unknown Lean expression variable ${e.name}.`)
@@ -19,8 +20,14 @@ function translate(e: Expr, vars: Map<string, Value>, spec: ProblemSpec): Value 
   }
   if (e.kind === 'call') {
     const args = e.args.map(sub)
-    const helper = spec.helpers.get(e.name)
-    if (helper) return translate(helper.expr, new Map(helper.params.map((p, i) => [p, args[i]])), spec)
+    const helper = helpers.get(e.name)
+    if (helper) return translate(helper.expr, new Map(helper.params.map((p, i) => [p, args[i]])), helpers, total)
+    if (builtins.get(e.name) !== args.length) throw new Error(`Unknown classical function or incorrect arity: ${e.name}.`)
+    if (e.name === 'bitLength' && !args[0].signed)
+      return nat(`(let v := ${args[0].text}; if v = 0 then 0 else Nat.log2 v + 1)`)
+    if (e.name === 'bit' && args.every(v => !v.signed))
+      return nat(`(if ${args[0].text}.testBit ${args[1].text} then 1 else 0)`)
+    if (e.name === 'xor' && args.every(v => !v.signed)) return nat(`(${args[0].text} ^^^ ${args[1].text})`)
     if (['min', 'max', 'gcd', 'lcm'].includes(e.name) && args.every(v => !v.signed))
       return nat(`(${['min', 'max'].includes(e.name) ? e.name : 'Nat.' + e.name} ${args[0].text} ${args[1].text})`)
     throw new Error(`Lean problem export does not yet support ${e.name} on these arguments.`)
@@ -32,25 +39,38 @@ function translate(e: Expr, vars: Map<string, Value>, spec: ProblemSpec): Value 
   const op = ({ '==': '=', '!=': '≠', '>=': '≥', '<=': '≤', '>': '>', '<': '<' } as Record<string, string>)[e.op]
   if (op) return nat(`(if ${l} ${op} ${r} then 1 else 0)`)
   if (e.op === 'and' || e.op === 'or') return nat(`(if ${l} ≠ 0 ${e.op === 'and' ? '∧' : '∨'} ${r} ≠ 0 then 1 else 0)`)
-  if (['+', '-', '*'].includes(e.op)) return { signed, text: `(${l} ${e.op} ${r})` }
-  if (e.op === '^' && !b.signed) return { signed: a.signed, text: `(${a.text} ^ ${b.text})` }
+  if (['+', '-', '*'].includes(e.op)) return { signed, text: `(${l} ${e.op} ${r})`,
+    positive: !signed && (e.op === '+' ? a.positive || b.positive : a.positive && b.positive) }
+  if (e.op === '^' && !b.signed) return { signed: a.signed, positive: a.positive, text: `(${a.text} ^ ${b.text})` }
   if (e.op === 'mod' || e.op === 'div') {
+    if (total && !b.positive) throw new Error('Paired Lean proofs require a provably positive divisor.')
     if (!signed) return nat(`(${l} ${e.op === 'mod' ? '%' : '/'} ${r})`)
     return { signed, text: `(${e.op === 'mod' ? 'Int.tmod' : 'Int.fdiv'} ${l} ${r})` }
   }
   throw new Error(`Unsupported operator in Lean problem expression: ${e.op}.`)
 }
 
-export function exportProblemLean(s: ProblemSpec): string {
-  if (!s.claim) throw new Error('Add a prove statement after the query budget.')
+export function candidateNatExpression(e: Expr, vars: Map<string, string>) {
+  const value = translate(e, new Map([...vars].map(([k, v]) => [k, nat(v)])), new Map(), true)
+  if (value.signed) throw new Error('Paired Lean proofs currently require natural-valued candidate expressions.')
+  return value.text
+}
+
+export function problemLeanContract(s: ProblemSpec, paired = false) {
   const ns = [...s.sizes.keys()]
-  const vars = new Map(ns.map(n => [n, nat('p_' + n)]))
-  const term = (e: Expr) => translate(e, vars, s)
+  const vars = new Map(ns.map(n => [n, nat('p_' + n, true)]))
+  const term = (e: Expr) => translate(e, vars, s.helpers, paired)
+  const bounds: string[] = []
+  const naturalBound = (e: Expr) => {
+    const v = term(e)
+    if (v.signed) bounds.push(`0 ≤ ${v.text}`)
+    return asNat(v)
+  }
   const hidden = 'p_' + s.parameter
   const sizes = ns.map(n => `(p_${n} : Nat)`).join(' ')
   const args = ns.map(n => 'p_' + n).join(' ')
   const width = (d: ProblemSpec['input']) => {
-    if (d.kind === 'bits') return asNat(term(d.expr))
+    if (d.kind === 'bits') return naturalBound(d.expr)
     if (d.expr.kind !== 'constant') throw new Error('Use UInt[width] for symbolic oracle domains in Lean claims.')
     return String(Math.ceil(Math.log2(d.expr.value + 1)))
   }
@@ -63,10 +83,12 @@ export function exportProblemLean(s: ProblemSpec): string {
   const binders = `${sizes} (${hidden} : Nat)`
   const keyArgs = [args, hidden].filter(Boolean).join(' ')
   const out = ['import Std', '', 'set_option autoImplicit false', '', `namespace QProblem_${s.name}`, '']
-  const budget = term(s.callBound)
-  out.push(`def queryBudget ${sizes} : Nat := ${asNat(budget)}`,
-    `def requiredSuccess : Nat × Nat := (${BigInt(s.numerator)}, ${BigInt(s.denominator)})`, '')
-  vars.set(s.parameter, nat(hidden))
+  if (s.callBound) out.push(`def queryBudget ${sizes} : Nat := ${naturalBound(s.callBound)}`)
+  out.push(`def requiredSuccess : Nat × Nat := (${BigInt(s.numerator)}, ${BigInt(s.denominator)})`, '')
+  for (const [name, limit] of Object.entries(s.resources))
+    out.push(`def ${name}Bound ${sizes} : Nat := ${naturalBound(limit.expr)}`, '')
+  const positive = 'values' in s.hidden ? s.hidden.values.every(v => v > 0) : term(s.hidden.first).positive
+  vars.set(s.parameter, nat(hidden, positive))
   if (s.accept) vars.set(s.accept.output, nat('answer'))
   const accepted = s.accept ? `${term(s.accept.expr).text} ≠ 0` : `answer = ${hidden}`
   if (s.accept) vars.delete(s.accept.output)
@@ -96,14 +118,19 @@ export function exportProblemLean(s: ProblemSpec): string {
     }
   }
   if (s.condition) admissible.push(`${term(s.condition).text} ≠ 0`)
+  const hypotheses = [...admissible.map((h, i) => `    (h${i} : ${h})`), `    (hf : promise ${keyArgs} f)`]
+  if (s.outputDomain.kind === 'inclusive') hypotheses.push(`    (_hrange : ∀ x, (f x).toNat ≤ ${term(s.outputDomain.expr).text})`)
+  return { out, hypotheses, bounds, aw, lw, ftype, sizes, args, binders, keyArgs }
+}
+
+export function exportProblemLean(s: ProblemSpec): string {
+  if (!s.claim) throw new Error('Add a prove statement after the success and resource requirements.')
+  const { out, hypotheses, aw, lw, ftype, binders } = problemLeanContract(s)
   const dim = (w: number | string) => w === '$address' ? aw : w === '$label' ? lw : typeof w === 'number' ? String(w) : 'p_' + w
-  out.push('', '-- Oracle property. The success threshold and query budget are candidate obligations.',
-    `theorem claim ${binders} (f : ${ftype})`,
-    ...admissible.map((h, i) => `    (h${i} : ${h})`),
-    `    (hf : promise ${keyArgs} f)`)
-  if (s.outputDomain.kind === 'inclusive') out.push(`    (_hrange : ∀ x, (f x).toNat ≤ ${term(s.outputDomain.expr).text})`)
+  out.push('', '-- Oracle property. The selected candidate carries the success and resource obligations.',
+    `theorem claim ${binders} (f : ${ftype})`, ...hypotheses)
   if (s.assumption) out.push(`    (hwhen : ${leanPredicate(s.assumption.formula, () => 'f', '', dim)})`)
-  const simp = rule.kind === 'relation' ? 'promise' : 'promise, key'
+  const simp = s.rule.kind === 'relation' ? 'promise' : 'promise, key'
   out.push(`    : ${leanPredicate(s.claim.formula, () => 'f', '', dim)} := by`,
     `  simp only [${simp}] at hf`, '  try simp at *',
     '  all_goals first',

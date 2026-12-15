@@ -229,17 +229,26 @@ h1, h2 { margin: 0 0 4px; font-size: 1.25rem; letter-spacing: -.02em; font-weigh
 .verification-selection { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 16px; padding: 16px; margin-bottom: 18px; border: 1px solid var(--border); border-radius: 12px; }
 .verification-selection fieldset { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 0; border: 0; }
 .verification-selection legend { margin-bottom: 6px; }
-.verification-selection select { padding: 7px; }
+.problem-choice { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+.problem-choice label { display: grid; gap: 6px; min-width: 0; }
+.verification-selection select { max-width: 100%; padding: 7px; }
 .verification-selection label, .kernel-picker label { font-size: .875rem; }
 .verification-selection input { accent-color: var(--violet); }
-.candidate-choice { display: inline-flex; align-items: center; gap: 4px; }
-.candidate-choice button { font-size: .75rem; padding: 3px 6px; }
+.candidate-choice { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; gap: 3px; }
+.candidate-choice input { width: 16px; height: 16px; cursor: pointer; }
+.candidate-choice button { padding: 6px 9px; overflow-wrap: anywhere; }
+.verification-selection fieldset { flex: 1 1 280px; min-width: 0; }
+.source-actions h2 { margin-right: auto; overflow-wrap: anywhere; font: 600 .95rem var(--mono); }
 .kernel-picker { margin-top: 12px; }
 .verification-editor, .candidate-results { min-width: 0; border: 1px solid var(--border); background: #171d2a; border-radius: 12px; padding: 16px; }
 .verification-editor select, .verification-editor textarea { background: #111724; color: inherit; border: 1px solid #384459; border-radius: 6px; }
 .verification-editor select { max-width: 100%; padding: 8px; font: .875rem var(--mono); }
 .verification-editor textarea { display: block; width: 100%; min-height: 48vh; height: 62vh; margin-top: 12px; padding: 12px; resize: vertical; font: .9rem/1.6 var(--mono); tab-size: 2; }
 .candidate-results article { border-top: 1px solid var(--border); margin-top: 16px; }
+.pair-proof { margin-bottom: 12px; }
+.pair-proof .actions { margin-top: 10px; }
+.pair-proof select { max-width: 100%; }
+.pair-proof pre { max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .candidate-results h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 1rem; overflow-wrap: anywhere; }
 .candidate-results table { width: 100%; border-collapse: collapse; font-size: .875rem; font-variant-numeric: tabular-nums; }
 .candidate-results td, .candidate-results th { border-bottom: 1px solid var(--border); padding: 6px; text-align: right; }

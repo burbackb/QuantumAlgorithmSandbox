@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseCandidate, quantumCircuitSource } from './candidates'
 import { previewProblem, readProblemSpec } from './problems'
 import { exportProblemLean } from './problemLean'
+import { CandidateProof } from './CandidateProof'
 import type { Problem } from './problems'
 import VerificationWorker from './candidateWorker?worker'
 import type { Report, SpecFile } from './candidateWorker'
@@ -16,20 +17,24 @@ function Results({ report }: { report: Report }) {
   const { problem } = report
   return <section className="candidate-results" aria-label="Candidate results">
     <h2>{problem.name} results</h2>
-    <p>Required success ≥ {percent(problem.threshold)} per hidden value · At most {problem.budget} oracle calls per execution</p>
+    <p>Required success ≥ {percent(problem.threshold)} per hidden value{problem.budget !== undefined && ` · At most ${problem.budget} oracle calls per execution`}</p>
+    {Object.entries(problem.resourceLimits).map(([name, limit]) => <p key={name}>
+      {name === 'time' ? 'Time' : 'Space'} ≤ {limit.text} · {limit.asymptotic ? 'Requires an all-size Lean proof' : `at most ${limit.value} ${name === 'time' ? 'steps' : 'bits + qubits'} in this preview`}</p>)}
     {report.candidates.map(item => <article key={item.file}>
       {'error' in item ? <><h3>{item.file}</h3><p className="diagnostic" role="alert">{item.error}</p></> : <>
         <h3>{item.result.name} <span data-verdict={item.result.status}>{item.result.status}</span></h3>
-        <table><thead><tr><th>Hidden value ({problem.parameter})</th><th>Success</th><th>Max calls</th><th>Verdict</th></tr></thead>
+        <table><thead><tr><th>Hidden value ({problem.parameter})</th><th>Success</th><th>Max calls</th>
+          {problem.resourceLimits.time && <th>Max steps</th>}{problem.resourceLimits.space && <th>Peak bits + qubits</th>}<th>Verdict</th></tr></thead>
           <tbody>{item.result.rows.map(row => <tr key={row.instance}><th scope="row">{row.instance}</th><td>{percent(row.success)}</td>
-            <td>{row.calls}</td><td data-verdict={row.status}>{row.status}</td></tr>)}</tbody></table>
+            <td>{row.calls}</td>{problem.resourceLimits.time && <td>{row.time}</td>}{problem.resourceLimits.space && <td>{row.space}</td>}
+            <td data-verdict={row.status}>{row.status}</td></tr>)}</tbody></table>
         <details><summary>Oracle coverage and readouts</summary>
           {item.result.rows.map(row => <div key={row.instance} className="period-detail">
             <strong>{problem.parameter} = {row.instance}</strong>
             <p>{problem.labelMode === 'exact' ? 'Checked the oracle values defined in the problem.' :
               row.invariant ? 'All distinct class labels give the same readout probabilities.' :
               'Checked one representative oracle. Other label assignments may change the result.'}</p>
-            {row.uncertainBudget && <p>Only branches at the numerical precision limit exceed the call budget.</p>}
+            {row.uncertainBudget && <p>Only branches at the numerical precision limit exceed a resource budget.</p>}
             {Object.entries(row.samples).map(([name, probabilities]) => <p key={name}><code>{name}</code>{' · '}
               {probabilities.flatMap((p, y) => p > 1e-12 ? [`${y} (${percent(p)})`] : []).join(', ')}</p>)}
           </div>)}
@@ -71,14 +76,20 @@ export function CandidateWorkbench({ openCircuit, onProblemChange }: {
   const problem = problems.find(p => p.file.name === problemFile)!
   useEffect(() => { onProblemChange(problem.value) }, [problem.value, onProblemChange])
   const currentCandidate = candidates.find(c => c.file.name === active)
-  const eligible = candidates.filter(c => !c.value || c.value.target === problem.value?.name)
   const checked = (name: string) => choices.get(problemFile)?.get(name) ?? true
-  const selected = eligible.filter(c => checked(c.file.name))
+  const selected = candidates.filter(c => checked(c.file.name))
+  const proofCandidate = currentCandidate ?? (selected.length === 1 ? selected[0] : undefined)
   const kernels = Array.from(currentCandidate?.value?.kernels.keys() ?? [])
   const kernel = kernels.includes(kernelName) ? kernelName : kernels[0]
   const instances = problem.value?.instances ?? []
   const previewInstance = instanceChoice !== undefined && instances.includes(instanceChoice) ? instanceChoice : instances[0]
   useEffect(() => () => worker.current?.terminate(), [])
+
+  function showSource(name: string) {
+    setActive(name)
+    setKernelName('')
+    setNotice('')
+  }
 
   function invalidate() {
     worker.current?.terminate()
@@ -119,14 +130,8 @@ export function CandidateWorkbench({ openCircuit, onProblemChange }: {
       invalidate()
       for (const f of incoming) original.current.set(f.name, f.source)
       setFiles([...keep, ...incoming].sort((a, b) => Number(isProblem(b)) - Number(isProblem(a))))
-      setActive((newProblem ?? incoming[0]).name)
+      showSource((newProblem ?? incoming[0]).name)
       if (newProblem) setProblemFile(newProblem.name)
-      else {
-        const target = inspect(() => parseCandidate(incoming[0].source)).value?.target
-        const match = problems.find(p => p.value?.name === target)
-        if (match && problem.value?.name !== target) setProblemFile(match.file.name)
-      }
-      setKernelName('')
     } catch (issue) { setNotice(issue instanceof Error ? issue.message : 'Unable to read the selected files.') }
     finally { setLoading(false) }
   }
@@ -146,59 +151,44 @@ export function CandidateWorkbench({ openCircuit, onProblemChange }: {
     if (!lean) original.current.set(current.name, current.source)
   }
   return <main className="verification">
-    <header className="verification-head"><div><h1>Candidate verification</h1>
-      <p>Compare quantum and classical algorithms against an oracle problem.</p></div>
+    <header className="verification-head"><h1>Candidate verification</h1>
       <div className="actions">
         <input ref={picker} type="file" multiple hidden accept=".qproblem,.qcandidate" onChange={event => {
           const selection = Array.from(event.currentTarget.files ?? [])
           event.currentTarget.value = ''
           void openFiles(selection)
         }} />
-        <button disabled={loading} onClick={() => picker.current?.click()}>Open specifications</button>
+        <button disabled={loading} onClick={() => picker.current?.click()}>Open files</button>
         <button className="primary" disabled={loading || !problem.value || !selected.length} onClick={running ? invalidate : verify}>
-          {running ? 'Cancel check' : 'Check candidates'}</button>
+          {running ? 'Cancel check' : selected.length ? `Check selected (${selected.length})` : 'Check selected'}</button>
       </div>
     </header>
     {notice && <p className="diagnostic" role="alert">{notice}</p>}
     <section aria-label="Verification selection" className="verification-selection">
-      <label>Problem <select value={problemFile} disabled={loading} onChange={event => {
-        invalidate()
-        setProblemFile(event.target.value)
-        setActive(event.target.value)
-      }}>{problems.map(p => <option key={p.file.name} value={p.file.name}>{p.value?.name} · {p.file.name}</option>)}</select></label>
-      {problem.error && <p className="diagnostic" role="alert">{problem.error}</p>}
+      <div className="problem-choice">
+        <label>Problem <select value={problemFile} disabled={loading} onChange={event => {
+          invalidate()
+          setProblemFile(event.target.value)
+          if (isProblem(current)) showSource(event.target.value)
+        }}>{problems.map(p => <option key={p.file.name} value={p.file.name}>{p.file.name}</option>)}</select></label>
+        <button disabled={loading} aria-pressed={active === problemFile} onClick={() => showSource(problemFile)}>View problem</button>
+      </div>
       <fieldset disabled={loading}><legend>Candidates to check</legend>
-        {eligible.map(c => <div className="candidate-choice" key={c.file.name}><label><input type="checkbox" checked={checked(c.file.name)} onChange={event => {
+        {candidates.map(c => <div className="candidate-choice" key={c.file.name}>
+          <input type="checkbox" aria-label={`Include ${c.file.name}`} checked={checked(c.file.name)} onChange={event => {
           invalidate()
           const next = new Map(choices.get(problemFile)).set(c.file.name, event.target.checked)
           setChoices(new Map(choices).set(problemFile, next))
-        }} /> {c.value?.name ?? c.file.name}</label>
-          <button aria-label={`Inspect ${c.value?.name ?? c.file.name}`} onClick={() => {
-            setActive(c.file.name)
-            setKernelName('')
-            setNotice('')
-          }}>Inspect</button>
+        }} />
+          <button aria-pressed={active === c.file.name} onClick={() => showSource(c.file.name)}>{c.file.name}</button>
         </div>)}
-        {!eligible.length && <p>Use Open specifications to add one or more .qcandidate files for this problem.</p>}
+        {!candidates.length && <p>Open a .qcandidate file to evaluate it against this problem.</p>}
       </fieldset>
     </section>
+    {problem.error && <p className="diagnostic" role="alert">{problemFile} · {problem.error}</p>}
     <div className="verification-grid">
-      <section className="verification-editor"><div className="actions">
-        <label>Source <select aria-label="Specification file" disabled={loading} value={active} onChange={event => {
-          const name = event.target.value
-          setActive(name)
-          const target = candidates.find(c => c.file.name === name)?.value?.target
-          const next = problems.find(p => p.file.name === name) ??
-            (target && target !== problem.value?.name ? problems.find(p => p.value?.name === target) : undefined)
-          if (next && next.file.name !== problemFile) {
-            invalidate()
-            setProblemFile(next.file.name)
-          }
-          setKernelName('')
-          setNotice('')
-        }}>
-          {files.map(f => <option key={f.name}>{f.name}</option>)}
-        </select></label>
+      <section className="verification-editor"><div className="actions source-actions">
+        <h2>{current.name}</h2>
         <button onClick={() => download()}>Export file</button>
         {isProblem(current) && <button disabled={!problem.spec?.claim || current !== problem.file}
           onClick={() => download(true)}>Export Lean</button>}
@@ -208,8 +198,7 @@ export function CandidateWorkbench({ openCircuit, onProblemChange }: {
           {problem.spec.sizes.size > 0 && ` · All positive sizes (${[...problem.spec.sizes].map(([name, value]) => `preview ${name} = ${value}`).join(', ')})`}
         </p>}
         {currentCandidate?.error && <p className="diagnostic" role="alert">{currentCandidate.error}</p>}
-        {currentCandidate?.value && currentCandidate.value.target !== problem.value?.name && <p>Select a problem named {currentCandidate.value.target} to inspect this candidate.</p>}
-        {!!kernels.length && problem.value && currentCandidate?.value?.target === problem.value.name && <div className="kernel-picker actions">
+        {!!kernels.length && problem.value && currentCandidate?.value && <div className="kernel-picker actions">
           <label>Quantum block <select value={kernel} onChange={e => setKernelName(e.target.value)}>
             {kernels.map(k => <option key={k}>{k}</option>)}</select></label>
           <label>Hidden value ({problem.value.parameter}) <select value={previewInstance} onChange={e => setInstanceChoice(Number(e.target.value))}>
@@ -227,9 +216,12 @@ export function CandidateWorkbench({ openCircuit, onProblemChange }: {
           setFiles(files.map(f => f === current ? { ...f, source: event.target.value } : f))
         }} />
       </section>
-      <div aria-live="polite">{report ? <Results report={report} /> : <section className="candidate-results">
+      <div aria-live="polite">
+        {proofCandidate && problem.spec && <CandidateProof key={problemFile + '/' + proofCandidate.file.name}
+          problem={problem.file} candidate={proofCandidate.file} spec={problem.spec} />}
+        {report ? <Results report={report} /> : <section className="candidate-results">
         <h2>Results</h2><p>{running ? 'Evaluating measurement outcomes…' : !selected.length
-          ? 'Select candidates to run a check.' : 'Choose Check candidates to evaluate the selection.'}</p>
+          ? 'Select a candidate to run a check.' : 'Ready to check the selected candidates.'}</p>
       </section>}</div>
     </div>
   </main>

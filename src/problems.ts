@@ -19,7 +19,7 @@ export function validate(p: Reader, expr: Expr, names: string[], helpers: Map<st
       validate(p, expr.right, names, helpers)
       break
     case 'call': {
-      const arity = helpers.get(expr.name)?.params.length ?? (builtins.has(expr.name) ? 2 : undefined)
+      const arity = helpers.get(expr.name)?.params.length ?? builtins.get(expr.name)
       if (arity === undefined) p.fail(`Unknown function ${expr.name}.`)
       if (expr.args.length !== arity) p.fail(`${expr.name} expects ${arity} arguments.`)
       expr.args.forEach(arg => validate(p, arg, names, helpers))
@@ -213,8 +213,28 @@ export function readProblemSpec(source: string) {
   }
   const threshold = Number(numerator) / Number(denominator)
   if (!(threshold >= 0 && threshold <= 1) || BigInt(numerator) > BigInt(denominator)) p.fail('Success must be a probability from 0 to 1.')
-  p.sequence(['calls', 'to', oracle, '<='])
-  const callBound = bound()
+  let callBound: Expr | undefined
+  const resources: Partial<Record<'time' | 'space', { expr: Expr; text: string; asymptotic: boolean }>> = {}
+  while (['calls', 'time', 'space'].includes(p.word)) {
+    if (p.eat('calls')) {
+      if (callBound) p.fail('Duplicate query bound.')
+      p.sequence(['to', oracle, '<='])
+      callBound = bound()
+      continue
+    }
+    const name = p.name() as 'time' | 'space'
+    if (resources[name]) p.fail(`Duplicate ${name} bound.`)
+    p.need('<=')
+    const start = p.offset
+    const asymptotic = p.eat('O')
+    if (asymptotic) {
+      if (!sizes.size) p.fail('Big-O bounds require a size parameter.')
+      p.need('(')
+    }
+    const expr = bound()
+    if (asymptotic) p.need(')')
+    resources[name] = { expr, asymptotic, text: p.source.slice(start, p.offset).trim() }
+  }
   const predicates = standardPredicates()
   while (p.eat('predicate')) {
     const def = readPredicate(p)
@@ -226,7 +246,7 @@ export function readProblemSpec(source: string) {
   p.need('}')
   if (p.word) p.fail('Unexpected text after the problem.')
   return { name, sizes, input, outputDomain, oracle, parameter, helpers, hidden, condition, rule, relationLast, accept,
-    threshold, numerator, denominator, callBound, claim, assumption,
+    threshold, numerator, denominator, callBound, resources, claim, assumption,
     labelMode: rule.kind === 'exact' && !relabeled ? 'exact' as const : 'arbitrary' as const }
 }
 
@@ -255,7 +275,9 @@ export function previewProblem(spec: ProblemSpec) {
   const bindings = (i: number) => new Map(sizes).set(parameter, i)
   if (spec.condition) instances = instances.filter(i => evaluate(spec.condition!, bindings(i), helpers, fuel))
   if (!instances.length) throw new Error('The problem must admit at least one hidden value.')
-  const budget = bound(spec.callBound)
+  const budget = spec.callBound ? bound(spec.callBound) : undefined
+  const resourceLimits = Object.fromEntries(Object.entries(spec.resources).map(([key, limit]) =>
+    [key, { value: limit.asymptotic ? undefined : bound(limit.expr), text: limit.text, asymptotic: limit.asymptotic }]))
   const tables = new Map<number, number[]>()
   for (const instance of instances) {
     try {
@@ -264,7 +286,7 @@ export function previewProblem(spec: ProblemSpec) {
       throw new Error(`${parameter} = ${instance}: ${issue instanceof Error ? issue.message : issue}`)
     }
   }
-  return { name, sizes, oracle, parameter, size, labels, instances, helpers, tables, accept, threshold, budget, labelMode }
+  return { name, sizes, oracle, parameter, size, labels, instances, helpers, tables, accept, threshold, budget, resourceLimits, labelMode }
 }
 
 export const parseProblem = (source: string) => previewProblem(readProblemSpec(source))

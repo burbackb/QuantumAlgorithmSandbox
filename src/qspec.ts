@@ -171,8 +171,11 @@ class Parser {
           const target = this.readWire()
           this.require(')')
           const wires = [...address, ...target]
-          if (new Set(wires).size !== wires.length || 2 ** address.length !== values.length || values.some(v => v >= 2 ** target.length))
-            this.fail('Oracle registers must be distinct and fit the input and output ranges.', name)
+          if (new Set(wires).size !== wires.length) this.fail('Oracle address and target registers must be disjoint.', name)
+          if (2 ** address.length !== values.length)
+            this.fail(`Oracle ${name.text} needs ${Math.log2(values.length)} address qubits. The query uses ${address.length}.`, name)
+          if (values.some(v => v >= 2 ** target.length))
+            this.fail(`The oracle output does not fit the ${target.length}-qubit target register.`, name)
           if (wires.some(w => !this.prepared.has(w))) this.fail('Prepare both oracle registers before querying.', first)
           this.program.operations.push({ start: first.start, ...this.operationEnd(), gate: 'query',
             expression: this.source.slice(first.start, this.previous.end), wires, editable: true,

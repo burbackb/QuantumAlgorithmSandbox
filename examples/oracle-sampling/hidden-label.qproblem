@@ -1,0 +1,11 @@
+# An n-bit label k is returned at nonzero addresses. Address zero returns zero.
+problem HiddenLabel {
+  size n preview 3
+  given oracle box : UInt[n] -> UInt[n]
+  find k in 0..2^n - 1
+  box(x) = k * (x != 0)
+  success >= 2/3
+  calls to box <= 2
+  time <= 9*n + 11
+  space <= O(n)
+}

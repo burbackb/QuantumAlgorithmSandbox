@@ -8,7 +8,7 @@ quantum ComparePhases(f) {
   readout address as UInt1
 }
 
-candidate Deutsch for BooleanParity {
+candidate Deutsch(f) {
   parity = sample ComparePhases(f)
   return parity
 }

@@ -1,0 +1,10 @@
+problem Simon {
+  size n preview 2
+  given oracle f : UInt[n] -> UInt[n] up to relabeling
+  find s in 0..2^n - 1
+  for all x, y in domain(f): f(x) == f(y) iff (x == y or xor(x, y) == s)
+  success >= 3/4
+  calls to f <= n + 2
+  time <= O(n^3)
+  space <= O(n^2)
+}

@@ -24,7 +24,7 @@ quantum AmplifyMatch(f) {
   readout group as UInt3
 }
 
-candidate D4AmplifyMatch for Dihedral4Reflection {
+candidate D4AmplifyMatch(f) {
   measured = sample AmplifyMatch(f)
   return measured mod 4
 }

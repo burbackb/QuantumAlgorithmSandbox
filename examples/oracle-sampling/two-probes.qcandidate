@@ -1,0 +1,15 @@
+# Sample address zero or one, and read only the oracle's output register.
+quantum Probe(f) {
+  QReg[inputWidth(f)] address = zero
+  QReg[outputWidth(f)] label = zero
+  apply H to address[last]
+  query f(address, label)
+  readout label as UInt
+}
+
+candidate TwoProbes(f) {
+  first = sample Probe(f)
+  if first != 0 { return first }
+  second = sample Probe(f)
+  return second
+}
