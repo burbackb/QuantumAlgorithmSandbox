@@ -10,13 +10,19 @@ npm run proof -- examples/oracle-sampling/hidden-label.qproblem examples/oracle-
 
 ## Writing a proof
 
-**Export Lean goal** downloads a standalone file with the machine, the translated blocks, the candidate's classical program, the problem contract and the goal. Write lemmas and a final `theorem verified : Solves` in a separate Lean file. The checker inserts those declarations into the generated pair namespace and checks the theorem and its transitive axiom dependencies. Omitting the proof file tries basic automation. A tactic failure leaves an open proof obligation.
+With **Automatic** selected, **Export goal** downloads the statement for the current candidate and problem with the automatic tactic attempt. With a named proof selected, **Export proof** includes that proof's lemmas and final theorem. Both produce the standalone source used by **Check in Lean** for the same selections.
+
+Run `lean exported.lean` to check the downloaded file and print the target theorem’s axiom dependencies. From this repository, `npm run proof -- exported.lean` also applies the workbench’s axiom allowlist. The local server and the CLI start the executable named by `LEAN` (default `lean` on PATH), and send the generated source on standard input.
 
 Local proofs under `examples/` appear in the proof selector at startup. To register other trusted proof files, set `WORKBENCH_LEAN_PROOFS` to their paths before starting the workbench, separated by the platform path delimiter. The CLI accepts a proof path directly. The browser submits problem and candidate sources and a registered proof identifier.
 
 ## Supported programs
 
-Sampled blocks support basis-state preparation, H, X, coherent XOR oracle queries and a final unsigned register readout. Register widths may be fixed or taken from the selected oracle with `inputWidth(f)` and `outputWidth(f)`. Use `zero` for an all-zero register, `apply each H to r` for a tensor power, and `r[last]` for the least significant qubit. `readout r as UInt` takes its width from the register. The same parsed block drives numerical specialization and Lean export.
+In Candidates, choose a quantum block and a hidden value, then select **Open in Circuit**. **Instance copy** shows an editable, standalone QSpec file with a concrete oracle table, widths and gates. Switching views retains your instance edits for that block, problem and hidden value during the session. **Candidate source** shows the original declaration and updates the in-memory candidate as you type. Its diagram uses the selected preview oracle. Use **Export candidate** to save the complete candidate, including the classical wrapper.
+
+For example, `circuit FourierRow(f) { … }` in the Simon candidate and the legacy spelling `quantum FourierRow(f) { … }` use the Circuit editor's QSpec parser. At input width two, `apply each H to address` expands to `apply H to address[0]` and `apply H to address[1]` in the instance copy.
+
+The Lean machine supports basis-state preparation, H, X, coherent XOR oracle queries and a final unsigned register readout. Register widths may be fixed or taken from the selected oracle with `inputWidth(f)` and `outputWidth(f)`. Use `zero` for an all-zero register, `apply each H to r` for a tensor power, and `r[last]` for the least significant qubit. `readout r as UInt` takes its width from the register. The shared parser preserves symbolic widths for Lean. Numerical simulation also supports QSpec gate definitions and expressions.
 
 Candidates may sample fresh blocks, assign natural-valued expressions, branch and return. The exporter reports unsupported operations such as arbitrary complex gates or classical helper definitions. The machine combines amplitudes for identical basis states before squaring. It tracks calls, time and space along each measurement branch.
 

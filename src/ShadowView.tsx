@@ -27,11 +27,11 @@ function Phasor({ value }: { value: Complex }) {
   </span>
 }
 
-export function ShadowView({ program, layout, columns, grid, resizeStep, selected, select, scrollRef, onScroll, error, notice, prepareState, addShadow }:
+export function ShadowView({ program, layout, columns, grid, resizeStep, selected, select, scrollRef, onScroll, error, notice, prepareState, addShadow, sourceOnly }:
   { program: Program; layout: Positioned; columns: number; grid: ReturnType<typeof timeGrid>; selected?: Operation
     resizeStep: (step: TimeStep, gap: number) => void
     select: (operation: Operation, source?: RuleSource) => void; scrollRef: React.RefObject<HTMLDivElement | null>
-    onScroll: () => void; error: boolean; notice: string; prepareState: (expression: string, wires: string[], column: number) => boolean
+    onScroll: () => void; error: boolean; notice: string; sourceOnly?: boolean; prepareState: (expression: string, wires: string[], column: number) => boolean
     addShadow: (name: string, expression: string, wires: string[], column: number) => boolean }) {
   const [modeOverride, setMode] = useState<ViewMode>()
   const [lane, setLane] = useState<{ row: number; bits: number }>()
@@ -97,7 +97,7 @@ export function ShadowView({ program, layout, columns, grid, resizeStep, selecte
     const entry = layout.filter(candidate => candidate.column === column).at(-1)
     if (entry) select(entry.operation)
   }
-  const editableGates = !error && program.declaredWires && program.operations.every(operation => operation.editable)
+  const editableGates = !sourceOnly && !error && program.declaredWires && program.operations.every(operation => operation.editable)
 
   return <section className="shadow-panel" aria-labelledby="shadow-title">
     <div className="panel-head">

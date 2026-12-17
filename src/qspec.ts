@@ -9,6 +9,7 @@ import { Reader } from './specLanguage.ts'
 import { readProofCircuit, previewCircuit } from './proofCircuit.ts'
 import type { ProofCircuit } from './proofCircuit.ts'
 import type { Problem } from './problems.ts'
+import type { CandidateBlock, Width } from './candidateBlock.ts'
 
 export type StateExpr =
   | { kind: 'ket'; arity: number; bits: string }
@@ -43,6 +44,11 @@ export type Operation = Span & {
   editable: boolean
 }
 export type ViewMode = 'enumerated' | 'symbolic' | 'aggregated'
+export type CircuitPreview = {
+  table: readonly number[]
+  outputWidth: number
+  bindings?: ReadonlyMap<string, Value>
+}
 export type Program = {
   wires: string[]
   bits: string[]
@@ -53,6 +59,7 @@ export type Program = {
   declaredWires: boolean
   proofCircuit?: ProofCircuit
   previewIssue?: string
+  concreteBody?: string
 }
 
 export const example = `# Bell pair with a relative phase
@@ -73,6 +80,15 @@ apply P(pi/2) to q[1]
 `
 
 type Token = Span & { text: string }
+type WireReference = { name: Token; index?: number | 'last'; indexToken?: Token }
+
+// A homogeneous H or X tensor lowers to primitive gates in both machine backends.
+function repeatedPrimitive(gate: GateExpr): Extract<GateExpr, { kind: 'primitive' }> | undefined {
+  if (gate.kind === 'primitive' && ['h', 'x'].includes(gate.unitary.name)) return gate
+  if (gate.kind !== 'tensor') return
+  const left = repeatedPrimitive(gate.left), right = repeatedPrimitive(gate.right)
+  if (left && right && left.unitary.name === right.unitary.name) return left
+}
 const tokenPattern = /#[^\r\n]*|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|\s+|\|[^<>⟨⟩|\r\n]*[>⟩]|[<⟨][^<>⟨⟩|\r\n]*\||\d+(?:\.(?!\.)\d*)?(?:[eE][+-]?\d+)?|\.\.|\.\d+(?:[eE][+-]?\d+)?|[A-Za-z_]\w*|>>|->|==|./gu
 const ketToken = /^\|.*[>⟩]$/u
 const braToken = /^[<⟨].*\|$/u
@@ -98,13 +114,21 @@ class Parser {
   }
   private registers = new Map<string, string[]>()
   private oracles: Map<string, readonly number[]>
+  private preview?: CircuitPreview
+  private machine?: CandidateBlock
+  private parameter?: string
+  private bodyStart?: number
+  private concreteEdits: Edit[] = []
   private visualization?: { name: string; token: Token }
   private prepared = new Set<string>()
   private rule?: { size: number; indices: Map<string, number>; rows: (RuleRow | undefined)[]; budget: number }
 
-  constructor(source: string, oracles?: ReadonlyMap<string, readonly number[]>) {
+  constructor(source: string, oracles?: ReadonlyMap<string, readonly number[]>, preview?: CircuitPreview, machine?: CandidateBlock) {
     this.source = source
     this.oracles = new Map(oracles)
+    this.preview = preview
+    this.machine = machine
+    this.program.bindings = new Map(preview?.bindings)
     this.tokens = [...source.matchAll(tokenPattern)]
       .filter(([text]) => !/^\s|^#|^\/\/|^\/\*/.test(text))
       .map(([text], i, list) => ({ text, start: list[i].index, end: list[i].index + text.length }))
@@ -128,15 +152,40 @@ class Parser {
     if (!/^\d+$/.test(token.text) || !Number.isSafeInteger(Number(token.text))) this.fail('Expected a nonnegative integer.', token)
     return Number(token.text)
   }
-  private width() {
+  private widthTerm(): Width | undefined {
     if (!this.eat('[')) return undefined
-    const width = this.integer()
+    const dimension = this.peek()
+    let width: Width
+    if (this.eat('inputWidth') || this.eat('outputWidth')) {
+      this.require('(')
+      const oracle = this.name()
+      this.require(')')
+      const table = this.oracles.get(oracle.text)
+      if (this.machine) {
+        if (oracle.text !== this.parameter) this.fail('Use the circuit oracle to specify a register width.', oracle)
+        width = dimension.text === 'inputWidth' ? 'inputWidth' : 'outputWidth'
+      } else {
+        if (!table) this.fail(`Bind oracle ${oracle.text} to preview its width.`, oracle)
+        width = dimension.text === 'inputWidth' ? Math.log2(table.length)
+          : this.preview && oracle.text === this.parameter ? this.preview.outputWidth
+          : table.reduce((bits, value) => Math.max(bits, Math.ceil(Math.log2(value + 1))), 1)
+        this.concreteEdits.push({ start: dimension.start, end: this.previous.end, text: String(width) })
+      }
+    } else width = this.integer()
     this.require(']')
-    if (width < 1 || width > 128) this.fail('A type width must be between 1 and 128 qubits.', this.previous)
+    if (typeof width === 'number' && (width < 1 || (!this.machine && width > 128))) this.fail('Invalid register width.', this.previous)
+    return width
+  }
+
+  private width() {
+    const width = this.widthTerm()
+    if (typeof width === 'string') this.fail('Symbolic widths are supported on machine registers.')
     return width
   }
 
   parse(previewProblem?: Problem) {
+    if (this.preview && (!['circuit', 'quantum'].includes(this.peek().text) || this.tokens[2]?.text !== '('))
+      this.fail('Expected a circuit declaration with an oracle parameter.')
     if (this.peek().text === 'circuit' && this.tokens[2]?.text === '{') {
       const reader = new Reader(this.source)
       let circuit: ProofCircuit
@@ -150,7 +199,31 @@ class Parser {
     while (this.peek().text) {
       if (this.eat(';')) continue
       const first = this.take()
+      if (this.machine && first.text !== '}' && (this.machine.readout >= 0 ||
+          !['quantum', 'circuit', 'Qubit', 'QReg', 'query', 'apply', 'readout'].includes(first.text)))
+        this.fail('The Lean machine supports initialized registers, H, X, XOR queries and one final readout.', first)
       switch (first.text) {
+        case 'quantum': case 'circuit': {
+          if (this.bodyStart !== undefined || this.program.declaredWires || this.program.operations.length)
+            this.fail('Place one circuit declaration after its definitions.', first)
+          this.name()
+          this.require('(')
+          const param = this.name()
+          this.parameter = param.text
+          if (this.preview) this.oracles.set(param.text, this.preview.table)
+          this.require(')')
+          this.bodyStart = this.require('{').end
+          break
+        }
+        case '}': {
+          if (this.bodyStart === undefined) this.fail('Unexpected closing brace.', first)
+          if (this.peek().text) this.fail('Unexpected text after the circuit.')
+          let body = this.source.slice(this.bodyStart, first.start)
+          for (const edit of this.concreteEdits.filter(e => e.start >= this.bodyStart!).sort((a, b) => b.start - a.start))
+            body = body.slice(0, edit.start - this.bodyStart) + edit.text + body.slice(edit.end - this.bodyStart)
+          this.program.concreteBody = body
+          break
+        }
         case 'oracle': {
           const name = this.name()
           this.unique(name)
@@ -163,13 +236,20 @@ class Parser {
         }
         case 'query': {
           const name = this.name()
+          this.require('(')
+          const a = this.wireReference()
+          this.require(',')
+          const t = this.wireReference()
+          this.require(')')
+          if (this.machine) {
+            if (name.text !== this.parameter || a.name.text === t.name.text)
+              this.fail('Query the circuit oracle on two distinct registers.', name)
+            this.machine.steps.push({ kind: 'query', address: this.machineRegister(a), target: this.machineRegister(t) })
+            break
+          }
           const values = this.oracles.get(name.text)
           if (!values) return this.fail(`Unknown oracle ${name.text}.`, name)
-          this.require('(')
-          const address = this.readWire()
-          this.require(',')
-          const target = this.readWire()
-          this.require(')')
+          const address = this.resolveWire(a), target = this.resolveWire(t)
           const wires = [...address, ...target]
           if (new Set(wires).size !== wires.length) this.fail('Oracle address and target registers must be disjoint.', name)
           if (2 ** address.length !== values.length)
@@ -184,10 +264,23 @@ class Parser {
         }
         case 'readout': {
           const start = this.peek().start
-          const wires = this.readWire()
+          const ref = this.wireReference()
           const register = this.source.slice(start, this.previous.end)
           this.require('as')
-          this.require(`UInt${wires.length}`)
+          const inferred = this.eat('UInt')
+          if (this.machine) {
+            const reg = this.machineRegister(ref)
+            const width = this.machine.registers[reg].width
+            if (!inferred) {
+              if (typeof width !== 'number') this.fail('Use UInt for a symbolic readout.')
+              this.require(`UInt${width}`)
+            }
+            this.machine.readout = reg
+            break
+          }
+          const wires = this.resolveWire(ref)
+          if (inferred) this.concreteEdits.push({ ...inferred, text: `UInt${wires.length}` })
+          else this.require(`UInt${wires.length}`)
           this.requirePrepared(wires, first)
           this.program.operations.push({ start: first.start, ...this.operationEnd(), gate: 'readout',
             expression: this.source.slice(first.start, this.previous.end), readout: register, wires, editable: true })
@@ -219,16 +312,32 @@ class Parser {
           this.declareBinding(undefined, first)
       }
     }
+    if (this.bodyStart !== undefined && this.program.concreteBody === undefined) this.fail('Expected a closing brace.')
     if (this.visualization && this.program.operations.every(op => op.preparation || op.gate === 'reset' || op.gate === 'barrier')) this.expandVisualization()
     return this.program
   }
 
   private register(first: Token) {
-    const width = this.width()
+    const width = this.widthTerm()
     if (first.text !== 'QReg' && width !== undefined) this.fail(`${first.text} is a scalar resource.`, first)
     if (first.text === 'QReg' && width === undefined) this.fail('QReg requires a width, such as QReg[2].', first)
     const name = this.name()
     this.unique(name)
+    if (this.machine) {
+      if (this.machine.steps.length) this.fail('Initialize machine registers before applying gates.', first)
+      if (name.text === this.parameter || this.machine.registers.some(r => r.name === name.text)) this.fail('Expected a fresh register name.', name)
+      this.require('=')
+      let bits = '0'
+      if (!this.eat('zero')) {
+        const state = this.expression()
+        if (state.type !== 'State' || state.value.kind !== 'ket' || state.value.arity !== (width ?? 1))
+          this.fail('Use zero or a basis ket matching a fixed register width.', name)
+        bits = state.value.bits
+      }
+      this.machine.registers.push({ name: name.text, width: width ?? 1, bits, scalar: first.text === 'Qubit' })
+      return
+    }
+    if (typeof width === 'string') this.fail('Bind the oracle to preview this register.', name)
     const entries = width ? Array.from({ length: width }, (_, i) => `${name.text}[${i}]`) : [name.text]
     const destination = first.text === 'Bit' ? this.program.bits : this.program.wires
     if (destination.length + entries.length > 128) this.fail('The workbench supports up to 128 qubits and 128 classical bits.', name)
@@ -718,19 +827,36 @@ class Parser {
     if ('inner' in unitary) this.validateUnitary(unitary.inner, token)
   }
 
-  private readWire() {
+  private wireReference(): WireReference {
     const name = this.name()
+    if (!this.eat('[')) return { name }
+    const indexToken = this.peek()
+    const index = this.eat('last') ? 'last' : this.integer()
+    this.require(']')
+    return { name, index, indexToken }
+  }
+
+  private machineRegister(ref: WireReference, indexed = false) {
+    const id = this.machine!.registers.findIndex(r => r.name === ref.name.text)
+    if (id < 0 || (!indexed && ref.index !== undefined)) this.fail('Expected a declared whole machine register.', ref.name)
+    return id
+  }
+
+  private resolveWire({name, index: subscript, indexToken}: WireReference) {
     const register = this.registers.get(name.text)
     if (!register || !this.program.wires.includes(register[0])) return this.fail(`Unknown qubit “${name.text}”.`, name)
-    if (!this.eat('[')) return register
-    const index = this.integer()
-    this.require(']')
+    if (subscript === undefined) return register
+    const index = subscript === 'last' ? register.length - 1 : subscript
+    if (subscript === 'last') this.concreteEdits.push({ ...indexToken!, text: String(index) })
     if (index >= register.length || !register[index].includes('[')) return this.fail('Qubit index is outside the register.', name)
     return [register[index]]
   }
 
+  private references() {
+    return this.eat('(') ? this.list(')', () => this.wireReference()) : [this.wireReference()]
+  }
   private operands() {
-    return this.eat('(') ? this.list(')', () => this.readWire()).flat() : this.readWire()
+    return this.references().flatMap(ref => this.resolveWire(ref))
   }
 
   private assignment(first: Token, wires: string[], removeStart?: number) {
@@ -738,7 +864,12 @@ class Parser {
     const start = this.peek().start
     const wrapped = this.eat('ToQubits')
     if (wrapped) this.require('(')
-    const value = this.expression()
+    let value: Value
+    if (!this.program.bindings.has('zero') && this.eat('zero')) {
+      const bits = '0'.repeat(wires.length)
+      value = { type: 'State', value: { kind: 'ket', arity: wires.length, bits } }
+      this.concreteEdits.push({ ...this.previous, text: '|' + bits + '>' })
+    } else value = this.expression()
     if (wrapped) this.require(')')
     this.prepare(first, wires, value, this.source.slice(start, this.previous.end), removeStart)
   }
@@ -778,8 +909,11 @@ class Parser {
     let expression = first.text
     let angle: string | undefined
     let angleSpan: Span | undefined
+    let each = false
+    const editsStart = this.concreteEdits.length
     if (first.text === 'apply') {
       if (this.eat('prep')) {
+        if (this.machine) this.fail('Initialize machine registers in their declaration.', first)
         this.require('(')
         const start = this.peek().start
         const state = this.expression()
@@ -789,6 +923,7 @@ class Parser {
         this.prepare(first, this.operands(), state, expression)
         return
       }
+      each = !this.program.bindings.has('each') && !!this.eat('each')
       const start = this.peek().start
       const value = this.expression()
       if (value.type !== 'Gate') return this.fail('apply expects a Gate. Convert a Unitary using ToGate.', first)
@@ -801,7 +936,40 @@ class Parser {
       }
       this.require('to')
     } else this.eat(first.text === 'measure' ? 'on' : 'to')
-    const wires = this.operands()
+    const refs = this.references()
+    const primitive = unitary && repeatedPrimitive(unitary.gate)
+    if (this.machine) {
+      if (!unitary || !primitive || refs.length !== 1) this.fail('The Lean machine supports H and X on a single register.', first)
+      const ref = refs[0], reg = this.machineRegister(ref, true)
+      const width = this.machine.registers[reg].width
+      if (each ? ref.index !== undefined || unitary.arity !== 1 :
+          ref.index === undefined ? width !== unitary.arity : unitary.arity !== 1)
+        this.fail('Gate width must match the register. Use apply each for a symbolic tensor power.', first)
+      if (ref.index !== undefined && this.machine.registers[reg].scalar) this.fail('Index a QReg, or use the scalar qubit directly.', ref.name)
+      if (typeof ref.index === 'number' && typeof width === 'number' && ref.index >= width) this.fail('Qubit index is outside the register.', ref.name)
+      this.machine.steps.push({ kind: primitive.unitary.name === 'h' ? 'H' : 'X', reg, each: each || unitary.arity > 1,
+        index: typeof ref.index === 'number' ? ref.index : undefined })
+      return
+    }
+    const wires = refs.flatMap(ref => this.resolveWire(ref))
+    const tensor = this.parameter && unitary?.gate.kind === 'tensor' && primitive
+    if (each || tensor) {
+      if (!unitary || unitary.arity !== (each ? 1 : wires.length) || new Set(wires).size !== wires.length)
+        this.fail('Choose distinct wires matching the gate width. apply each requires a one-qubit gate.', first)
+      this.requirePrepared(wires, first)
+      const end = this.previous.end
+      const span = this.operationEnd()
+      const gateName = tensor ? tensor.unitary.name.toUpperCase() : expression
+      const element = tensor || unitary.gate
+      const indentation = this.source.slice(0, first.start).match(/(?:^|\n)([ \t]*)$/)?.[1] ?? ''
+      this.concreteEdits.splice(editsStart, this.concreteEdits.length - editsStart, {
+        start: first.start, end, text: wires.map(w => `apply ${gateName} to ${w}`).join('\n' + indentation),
+      })
+      for (const wire of wires) this.program.operations.push({ start: first.start, ...span, expression: gateName,
+        gate: element.kind === 'primitive' ? element.unitary.name : gateName,
+        unitary: { kind: 'gate-shadow', arity: 1, gate: element }, wires: [wire], editable: false })
+      return
+    }
     let bit: string | undefined
     if (first.text === 'measure' && this.eat('->')) {
       const result = this.name()
@@ -903,8 +1071,14 @@ function widen(gate: GateExpr, arity: number): GateExpr {
   return gate
 }
 
-export const parseQSpec = (source: string, oracles?: ReadonlyMap<string, readonly number[]>, previewProblem?: Problem) =>
-  new Parser(source, oracles).parse(previewProblem)
+export const parseQSpec = (source: string, oracles?: ReadonlyMap<string, readonly number[]>, previewProblem?: Problem, preview?: CircuitPreview) =>
+  new Parser(source, oracles, preview).parse(previewProblem)
+export function parseMachineBlock(declaration: string): CandidateBlock {
+  const block: CandidateBlock = { registers: [], steps: [], readout: -1 }
+  new Parser(declaration, undefined, undefined, block).parse()
+  if (block.readout < 0) throw new Error('End the sampled circuit with one readout.')
+  return block
+}
 export const maxStateQubits = 8
 
 // A tensor product acts on disjoint wire groups. Its factors can be applied

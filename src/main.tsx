@@ -15,13 +15,14 @@ import type { TimeStep } from './timeGrid'
 import { StepHandle } from './StepHandle'
 import { basisResizeHint, useBasisColumn } from './useBasisColumn'
 import { CandidateWorkbench } from './CandidateWorkbench'
+import type { CandidateCircuit } from './candidateCircuit'
 import './style.css'
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() }
 monaco.languages.register({ id: 'qspec' })
 monaco.languages.setMonarchTokensProvider('qspec', {
   tokenizer: { root: [
-    [/\b(?:circuit|size|nat|preview|predicate|forall|domain|prove|when|residue|uniform|zero|ControlledShift|oracle|query|readout|as|UInt\d+)\b/, 'keyword'],
+    [/\b(?:circuit|quantum|each|last|inputWidth|outputWidth|size|nat|preview|predicate|forall|domain|prove|when|residue|uniform|zero|ControlledShift|oracle|query|readout|as|UInt\d*)\b/, 'keyword'],
     [/#.*$/, 'comment'],
     [/\/\/.*$/, 'comment'],
     [/\/\*/, 'comment', '@comment'],
@@ -56,12 +57,21 @@ const specialLabels: Partial<Record<Gate, string>> = { measure: 'M', reset: '|0�
 const label = (gate: string) => specialLabels[gate as Gate] ?? (gate.length <= 4 ? gate.toUpperCase() : gate)
 const controlled = new Set<Gate>(['cx', 'cy', 'cz', 'ccx'])
 
+type LinkedEditor = { document: CandidateCircuit; mode: 'instance' | 'family' }
+const sameSource = (a: string, b: string) => a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n')
+
 function App() {
   const [view, setView] = useState<'circuit' | 'candidates'>('circuit')
   const editorHost = useRef<HTMLDivElement>(null)
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const savedSource = useRef(example)
+  const [linked, setLinked] = useState<LinkedEditor>()
+  const activeLink = useRef<LinkedEditor | undefined>(undefined)
+  const switching = useRef(false)
+  const drafts = useRef(new Map<string, { text: string; original: string }>())
+  const instanceOriginal = useRef('')
+  const [navigationError, setNavigationError] = useState('')
   const [fileName, setFileName] = useState('circuit.qspec')
   const [opening, setOpening] = useState(false)
   const [documentId, setDocumentId] = useState(0)
@@ -85,6 +95,11 @@ function App() {
   const shadowScroll = useRef<HTMLDivElement>(null)
   const draggingGate = useRef<Gate | undefined>(undefined)
 
+  function parseEditor(source: string) {
+    const link = activeLink.current
+    return parseQSpec(source, undefined, previewProblem.current, link?.mode === 'family' ? link.document.preview() : undefined)
+  }
+
   const onProblemChange = useCallback((problem: Problem | undefined) => {
     previewProblem.current = problem
     if (editorRef.current && current.current?.proofCircuit?.oracles.some(f => f.kind === 'input' && f.preview?.kind === 'problem')) {
@@ -105,20 +120,28 @@ function App() {
     })
     editorRef.current = editor
     const onChange = model.onDidChangeContent(() => {
+      const source = model.getValue()
       try {
-        const next = parseQSpec(model.getValue(), undefined, previewProblem.current)
+        const link = activeLink.current
+        if (link && !switching.current) {
+          if (link.mode === 'family') link.document.setFamily(source)
+          else if (sameSource(source, instanceOriginal.current)) drafts.current.delete(link.document.id)
+          else drafts.current.set(link.document.id, { text: source, original: instanceOriginal.current })
+        }
+        const next = parseEditor(source)
         current.current = next
         setCircuit(next)
         setError('')
         monaco.editor.setModelMarkers(model, 'qspec', [])
       } catch (issue) {
-        if (!(issue instanceof QSpecError)) throw issue
         current.current = null
-        setError(issue.message)
-        const start = model.getPositionAt(issue.span.start)
-        const end = model.getPositionAt(issue.span.end)
+        const message = issue instanceof Error ? issue.message : String(issue)
+        setError(message)
+        const span = issue instanceof QSpecError ? issue.span : { start: 0, end: 1 }
+        const start = model.getPositionAt(span.start)
+        const end = model.getPositionAt(span.end)
         monaco.editor.setModelMarkers(model, 'qspec', [{
-          severity: monaco.MarkerSeverity.Error, message: issue.message,
+          severity: monaco.MarkerSeverity.Error, message,
           startLineNumber: start.lineNumber, startColumn: start.column,
           endLineNumber: end.lineNumber, endColumn: end.column,
         }])
@@ -152,6 +175,10 @@ function App() {
   }
 
   function apply(change: Edit | Edit[]) {
+    if (activeLink.current?.mode === 'family') {
+      setNotice('Edit the parameterized declaration in the source editor.')
+      return false
+    }
     const editor = editorRef.current!
     let source = editor.getValue()
     const edits = (Array.isArray(change) ? [...change] : [change]).sort((a, b) => b.start - a.start)
@@ -172,7 +199,9 @@ function App() {
   function select(operation: Operation, source: Span = operation) {
     if (!current.current) return
     const editor = editorRef.current!
-    const selection = range(source)
+    const externalDefinition = activeLink.current?.mode === 'family' && 'text' in source &&
+      editor.getValue().slice(source.start, source.end) !== source.text
+    const selection = range(externalDefinition ? operation : source)
     editor.setSelection(selection)
     editor.revealRangeInCenterIfOutsideViewport(selection)
     setSelected(operation)
@@ -265,11 +294,15 @@ function App() {
     if (from && to && to.scrollLeft !== from.scrollLeft) to.scrollLeft = from.scrollLeft
   }
 
-  function openCircuit({ name, source }: { name: string; source: string }) {
-    parseQSpec(source, undefined, previewProblem.current)
+  function display(name: string, source: string, link?: LinkedEditor) {
     const editor = editorRef.current!
-    if (editor.getValue() !== savedSource.current && !window.confirm('Open this circuit and discard your unexported circuit changes?')) return
-    editor.setValue(source)
+    if (!activeLink.current && editor.getValue() !== savedSource.current &&
+        !window.confirm('Open this circuit and discard your unexported circuit changes?')) return
+    setNavigationError('')
+    activeLink.current = link
+    setLinked(link)
+    switching.current = true
+    try { editor.setValue(source) } finally { switching.current = false }
     editor.setPosition({ lineNumber: 1, column: 1 })
     editor.setScrollTop(0)
     savedSource.current = editor.getValue()
@@ -280,10 +313,40 @@ function App() {
     setView('circuit')
   }
 
+  function showLinked(document: CandidateCircuit, mode: LinkedEditor['mode']) {
+    if (mode === 'family') display(document.file, document.family(), { document, mode })
+    else {
+      const draft = drafts.current.get(document.id)
+      const baseline = draft?.original ?? document.concrete()
+      instanceOriginal.current = baseline
+      display(document.instanceName, draft?.text ?? baseline, { document, mode })
+    }
+  }
+
+  function switchLinked(mode: LinkedEditor['mode']) {
+    if (!linked) { setView('circuit'); return }
+    if (view === 'circuit' && linked.mode === mode) return
+    try { showLinked(linked.document, mode) }
+    catch (issue) { setNavigationError(issue instanceof Error ? issue.message : String(issue)) }
+  }
+
+  function regenerateInstance() {
+    if (linked?.mode !== 'instance') return
+    try {
+      const source = linked.document.concrete()
+      if (!window.confirm('Replace this edited instance copy with the current candidate circuit?')) return
+      drafts.current.delete(linked.document.id)
+      instanceOriginal.current = source
+      display(linked.document.instanceName, source, linked)
+    } catch (issue) { setNavigationError(issue instanceof Error ? issue.message : String(issue)) }
+  }
+
   async function openFile(file: File) {
     setOpening(true)
     try {
-      openCircuit({ name: file.name, source: await file.text() })
+      const source = await file.text()
+      parseQSpec(source, undefined, previewProblem.current)
+      display(file.name, source)
     } catch (issue) {
       setNotice(`Could not open ${file.name}. ${issue instanceof Error ? issue.message : 'File read failed.'}`)
     } finally {
@@ -293,7 +356,8 @@ function App() {
 
   function download(lean = false) {
     if (lean && !current.current?.proofCircuit) return
-    const source = lean ? exportLean(current.current!.proofCircuit!) : editorRef.current!.getValue()
+    const source = lean ? exportLean(current.current!.proofCircuit!) : linked?.mode === 'family'
+      ? linked.document.candidateSource() : editorRef.current!.getValue()
     const url = URL.createObjectURL(new Blob([source], { type: 'text/plain' }))
     const link = document.createElement('a')
     link.href = url
@@ -309,7 +373,7 @@ function App() {
   }
 
   const positioned = useMemo(() => layoutCircuit(circuit), [circuit])
-  const editableCircuit = !error && !circuit.proofCircuit && (circuit.declaredWires || !circuit.wires.length) && circuit.operations.every(operation => operation.editable)
+  const editableCircuit = linked?.mode !== 'family' && !error && !circuit.proofCircuit && (circuit.declaredWires || !circuit.wires.length) && circuit.operations.every(operation => operation.editable)
   const columns = Math.max(5, ...positioned.map(({ column }) => column + 2))
   const grid = useMemo(() => timeGrid(columns, stepSpacing, stepOffsets, basisWidth), [columns, stepSpacing, stepOffsets, basisWidth])
   function resizeStep(step: TimeStep, gap: number) {
@@ -335,7 +399,7 @@ function App() {
       <header className="topbar">
         <div className="brand"><span className="logo" aria-hidden="true">◈</span> Quantum Workbench</div>
         <nav className="actions" aria-label="Workbench view">
-          <button aria-pressed={view === 'circuit'} onClick={() => setView('circuit')}>Circuit</button>
+          <button aria-pressed={view === 'circuit'} onClick={() => { if (view !== 'circuit') switchLinked(linked?.mode ?? 'instance') }}>Circuit</button>
           <button aria-pressed={view === 'candidates'} onClick={() => setView('candidates')}>Candidates</button>
         </nav>
         <div className="actions" hidden={view !== 'circuit'}>
@@ -347,13 +411,17 @@ function App() {
             if (file) void openFile(file)
           }} />
           <button disabled={opening} onClick={() => fileInput.current?.click()}>Open QSpec</button>
-          <button className="primary" onClick={() => download()}>Export QSpec</button>
+          <button className="primary" onClick={() => download()}>{linked?.mode === 'family' ? 'Export candidate' : 'Export QSpec'}</button>
           <button disabled={!!error || !circuit.proofCircuit} onClick={() => download(true)}
             title={error ? 'Fix the QSpec diagnostic to export.' : !circuit.proofCircuit
               ? 'Lean export requires a circuit block with a prove claim.' : 'Export this circuit and its claim to Lean.'}>Export Lean</button>
         </div>
       </header>
-      <div hidden={view !== 'candidates'}><CandidateWorkbench openCircuit={openCircuit} onProblemChange={onProblemChange} /></div>
+      {navigationError && <div className="diagnostic" role="alert">{navigationError}</div>}
+      <div hidden={view !== 'candidates'}><CandidateWorkbench openCircuit={doc => {
+        try { showLinked(doc, 'instance') }
+        catch { showLinked(doc, 'family') }
+      }} onProblemChange={onProblemChange} /></div>
       <main hidden={view !== 'circuit'} className="workspace" ref={layout} style={{ '--source-width': `${split}%` } as React.CSSProperties}>
         <div className="diagrams" {...basisColumnHandlers} style={{ '--basis-width': `${basisWidth}px` } as React.CSSProperties}>
         <section className="circuit-panel" aria-labelledby="circuit-title">
@@ -443,11 +511,12 @@ function App() {
           <div className="inspector">
             <p className="message" aria-live="polite">{notice || (error ? 'Showing the last valid circuit.' :
               placement || (selected ? `${selected.gate.toUpperCase()} · ${selected.wires.join(', ')}${selected.bit ? ` → ${selected.bit}` : ''}` :
+                linked?.mode === 'family' ? 'Edit the candidate declaration in the source editor.' :
                 circuit.proofCircuit ? circuit.previewIssue ?? 'Edit the proof circuit in QSpec to change its operations.' :
                 circuit.operations.some(operation => !operation.editable) ? 'Edit the visualized Gate in QSpec to change this circuit.' :
                   'Choose a gate and click a time slot, or drag a gate onto the grid.'))}</p>
             {armed && !error && <div className="actions"><button onClick={cancelPlacement}>Cancel placement</button></div>}
-            {selected?.editable && !error && <div className="actions">
+            {selected?.editable && linked?.mode !== 'family' && !error && <div className="actions">
               {selected.angleSpan && <form onSubmit={event => {
                 event.preventDefault()
                 if (!angle.trim()) { setNotice('Enter an angle expression such as pi/2.'); return }
@@ -460,6 +529,7 @@ function App() {
           </div>
         </section>
         <ShadowView key={documentId} program={circuit} layout={positioned} columns={columns} grid={grid} selected={selected}
+          sourceOnly={linked?.mode === 'family'}
           resizeStep={resizeStep}
           select={select} error={!!error} notice={notice} scrollRef={shadowScroll}
           onScroll={() => syncScroll(shadowScroll.current, circuitScroll.current)}
@@ -485,6 +555,16 @@ function App() {
             <div className={`status ${error ? 'invalid' : ''}`} aria-live="polite">{error ? 'Out of sync' : 'Synced'}</div>
           </div>
           <div className="file-tab"><span aria-hidden="true">⌘</span> {fileName}</div>
+          {linked && <div className="circuit-source-choice">
+            <div className="actions" role="group" aria-label="Circuit source">
+              <button aria-pressed={linked.mode === 'instance'} onClick={() => switchLinked('instance')}>Instance copy</button>
+              <button aria-pressed={linked.mode === 'family'} onClick={() => switchLinked('family')}>Candidate source</button>
+              {linked.mode === 'instance' && drafts.current.has(linked.document.id) &&
+                <button onClick={regenerateInstance}>Regenerate from candidate</button>}
+            </div>
+            <p>{linked.mode === 'family' ? `Edits update ${linked.document.file}.` :
+              'Edits stay in this instance copy.'} Preview: {linked.document.problemFile} · hidden value {linked.document.instance}</p>
+          </div>}
           <div className="editor" ref={editorHost} />
           {!error && circuit.proofCircuit && <div className="proof-preview">
             <strong>Lean claim</strong>

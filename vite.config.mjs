@@ -29,8 +29,6 @@ function localLean(server) {
     if (req.method === 'GET') return send(200, { proofs: [...proofs.keys()].map(id => ({ id, name: basename(id) })) })
     if (req.method !== 'POST' || req.headers.origin !== 'http://' + req.headers.host || req.headers['content-type'] !== 'application/json')
       return send(403, { error: 'Expected a request from the local workbench.' })
-    if (busy) return send(409, { error: 'Another Lean check is running.' })
-    busy = true
     try {
       const chunks = []
       let bytes = 0
@@ -47,12 +45,17 @@ function localLean(server) {
       const script = data.proof ? readFileSync(proofs.get(data.proof), 'utf8') : undefined
       const resources = data.resources === true
       const source = exportCandidateLean(problem, candidate, machine, script, resources)
+      if (data.action === 'export') return send(200, { source })
+      if (busy) return send(409, { error: 'Another Lean check is running.' })
       const theorem = `QProblem_${problem.name}.Candidate_${candidate.name}.${resources ? 'checkedResources' : 'checked'}`
-      await checkLean(source, theorem)
-      send(200, { proved: true, theorem })
+      busy = true
+      try {
+        await checkLean(source, theorem)
+        send(200, { proved: true, theorem })
+      } finally { busy = false }
     } catch (error) {
       send(422, { error: error.message })
-    } finally { busy = false }
+    }
   })
 }
 

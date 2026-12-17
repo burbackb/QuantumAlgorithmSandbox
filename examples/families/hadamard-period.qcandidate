@@ -1,0 +1,14 @@
+quantum HadamardSample(f) {
+  QReg[inputWidth(f)] count = zero
+  QReg[outputWidth(f)] work = zero
+  apply each H to count
+  query f(count, work)
+  apply each H to count
+  readout count as UInt
+}
+
+candidate HadamardRange(f) {
+  a = sample HadamardSample(f)
+  b = sample HadamardSample(f)
+  return 2^bitLength(max(a, b))
+}

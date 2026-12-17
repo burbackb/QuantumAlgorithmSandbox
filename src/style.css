@@ -122,6 +122,8 @@ h1, h2 { margin: 0 0 4px; font-size: 1.25rem; letter-spacing: -.02em; font-weigh
   background: #1a2231; color: #bdc9dc; font: .875rem var(--mono);
 }
 .file-tab span { color: var(--violet); margin-right: 6px; }
+.circuit-source-choice { padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.circuit-source-choice p { margin: 6px 0 0; color: #bdc9dc; font-size: .875rem; }
 .editor { flex: 1; min-height: 400px; background: #131824; }
 .diagnostic { border-top: 1px solid #6b413d; background: #2e2127; padding: 12px 16px; font-size: .875rem; }
 

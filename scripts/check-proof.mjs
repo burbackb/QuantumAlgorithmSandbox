@@ -13,10 +13,15 @@ try {
   if (resourceOnly) args.shift()
   const [path, candidatePath, proofPath] = args
   if (!path || args.length > 3 || (resourceOnly && !candidatePath) || (candidatePath && (!/\.qproblem$/i.test(path) || !/\.qcandidate$/i.test(candidatePath))))
-    throw new Error('Usage: npm run proof -- [--resources] file.qspec | problem.qproblem [candidate.qcandidate [proof.lean]]')
+    throw new Error('Usage: npm run proof -- exported.lean | file.qspec | [--resources] problem.qproblem [candidate.qcandidate [proof.lean]]')
   const source = readFileSync(path, 'utf8')
   let name, input, audited
-  if (/\.qproblem$/i.test(path)) {
+  if (/\.lean$/i.test(path)) {
+    audited = /(?:^|\n)#print axioms (QProblem_\w+\.Candidate_\w+\.(?:checked|checkedResources))\s*$/.exec(source)?.[1]
+    if (!audited) throw new Error('Expected an exported candidate proof ending in the paired theorem’s #print axioms command.')
+    name = audited
+    input = source
+  } else if (/\.qproblem$/i.test(path)) {
     const spec = readProblemSpec(source)
     name = spec.name
     if (candidatePath) {

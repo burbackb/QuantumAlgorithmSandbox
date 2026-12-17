@@ -1,5 +1,5 @@
-import { evaluateState, maxStateQubits, parseQSpec } from './qspec.ts'
-import type { Operation } from './qspec.ts'
+import { evaluateState, maxStateQubits, parseMachineBlock, parseQSpec } from './qspec.ts'
+import type { Operation, Program } from './qspec.ts'
 import { applyLocal, applyOracle, multiply, one, toMatrix, zero } from './shadow.ts'
 import type { Complex } from './shadow.ts'
 
@@ -7,7 +7,6 @@ import { Reader, expression, evaluate, builtins } from './specLanguage.ts'
 import type { Expr, Helper } from './specLanguage.ts'
 import { acceptsAnswer, representativeOracle } from './problems.ts'
 import type { Problem } from './problems.ts'
-import { readCandidateBlock, specializeBlock } from './candidateBlock.ts'
 import type { CandidateBlock } from './candidateBlock.ts'
 import { concrete, eliminationSpace, expressionCost, liveBits } from './resourceCost.ts'
 
@@ -130,9 +129,7 @@ function invariantUnderRelabeling(ops: Operation[]) {
   return true
 }
 
-function compileKernel(definitions: string, body: string, oracle: string, problem: Problem) {
-  const context = new Map([[oracle, representativeOracle(problem, problem.instances[0])]])
-  const program = parseQSpec(definitions + '\n' + body, context)
+function compileKernel(program: Program, oracle: string, problem: Problem) {
   const readout = program.operations.at(-1)
   if (!readout?.readout || program.operations.slice(0, -1).some(op => op.readout))
     throw new Error('End the quantum block with one readout <register> as UInt<width>.')
@@ -190,12 +187,14 @@ function compileKernel(definitions: string, body: string, oracle: string, proble
 
 export function parseCandidate(source: string) {
   const p = new Reader(source)
-  while (p.word && !['quantum', 'classical', 'candidate'].includes(p.word)) p.pos++
+  while (p.word && !(p.word === 'candidate' || (['circuit', 'quantum', 'classical'].includes(p.word) &&
+    p.tokens[p.pos + 2]?.[0] === '('))) p.pos++
   const definitions = source.slice(0, p.offset)
-  const kernels = new Map<string, { param: string; body: string; block?: CandidateBlock; proofIssue?: string }>()
+  const kernels = new Map<string, { param: string; body: string; declaration: string; start: number; end: number; block?: CandidateBlock; proofIssue?: string }>()
   const helpers = new Map<string, Helper>()
-  while (p.word === 'quantum' || p.word === 'classical') {
-    const quantum = p.eat('quantum')
+  while (['circuit', 'quantum', 'classical'].includes(p.word)) {
+    const start = p.offset
+    const quantum = p.eat('circuit') || p.eat('quantum')
     if (!quantum) p.need('classical')
     const name = p.name()
     if (kernels.has(name) || helpers.has(name) || builtins.has(name)) p.fail(`Duplicate function ${name}.`)
@@ -204,10 +203,13 @@ export function parseCandidate(source: string) {
     if (quantum) {
       p.need(')')
       const body = p.blockSource()
-      try { kernels.set(name, { param, body, block: readCandidateBlock(body, param) }) }
+      const end = p.tokens[p.pos - 1].index + 1
+      const declaration = source.slice(start, end)
+      const kernel = { param, body, declaration, start, end }
+      try { kernels.set(name, { ...kernel, block: parseMachineBlock(declaration) }) }
       catch (error) {
         // General QSpec blocks continue to use the existing numerical compiler.
-        kernels.set(name, { param, body, proofIssue: error instanceof Error ? error.message : String(error) })
+        kernels.set(name, { ...kernel, proofIssue: error instanceof Error ? error.message : String(error) })
       }
     } else {
       p.need(':')
@@ -227,19 +229,21 @@ export function parseCandidate(source: string) {
   if (p.word) p.fail('Unexpected text after the candidate.')
   const prelude = parseQSpec(definitions)
   if (prelude.wires.length || prelude.operations.length) throw new Error('Place circuit operations inside a quantum block.')
-  return { name, target, definitions, kernels, helpers, body }
+  return { name, target, definitions, bindings: prelude.bindings, kernels, helpers, body }
 }
 
-function blockSource(kernel: { param: string; body: string; block?: CandidateBlock }, problem: Problem) {
-  return kernel.block ? specializeBlock(kernel.block, kernel.param, Math.log2(problem.size), Math.max(1, Math.ceil(Math.log2(problem.labels)))) : kernel.body
+export function circuitPreview(candidate: ReturnType<typeof parseCandidate>, problem: Problem, instance: number) {
+  return { bindings: candidate.bindings, table: representativeOracle(problem, instance),
+    outputWidth: Math.max(1, Math.ceil(Math.log2(problem.labels))) }
 }
 
 export function quantumCircuitSource(candidate: ReturnType<typeof parseCandidate>, problem: Problem, name: string, instance: number) {
   const kernel = candidate.kernels.get(name)
   if (!kernel || !problem.instances.includes(instance)) throw new Error('Select a declared quantum block and oracle instance.')
-  const body = blockSource(kernel, problem)
-  compileKernel(candidate.definitions, body, kernel.param, problem)
-  const binding = `oracle ${kernel.param} = [${representativeOracle(problem, instance).join(', ')}]`
+  const preview = circuitPreview(candidate, problem, instance)
+  const program = parseQSpec(kernel.declaration, undefined, undefined, preview)
+  const body = program.concreteBody!
+  const binding = `oracle ${kernel.param} = [${preview.table.join(', ')}]`
   return `# ${candidate.name} / ${name}, representative oracle for ${problem.parameter} = ${instance}\n${binding}\n\n${candidate.definitions}\n${body.trimEnd()}\n`
 }
 
@@ -248,8 +252,10 @@ function compileCandidate(source: string, problem: Problem) {
   if (Object.keys(problem.resourceLimits).length && (candidate.helpers.size || new Reader(candidate.definitions).word || [...candidate.kernels.values()].some(k => !k.block)))
     throw new Error('Time/space accounting requires supported primitive blocks and inline classical expressions.')
   const kernels = new Map<string, ReturnType<typeof compileKernel>>()
+  const preview = circuitPreview(candidate, problem, problem.instances[0])
   for (const [name, kernel] of candidate.kernels) {
-    kernels.set(name, compileKernel(candidate.definitions, blockSource(kernel, problem), kernel.param, problem))
+    const program = parseQSpec(kernel.declaration, undefined, undefined, preview)
+    kernels.set(name, compileKernel(program, kernel.param, problem))
   }
   return { ...candidate, kernels }
 }

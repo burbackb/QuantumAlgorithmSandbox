@@ -1,4 +1,4 @@
-quantum FourierRow(f) {
+circuit FourierRow(f) {
   QReg[inputWidth(f)] address = zero
   QReg[outputWidth(f)] label = zero
   apply each H to address

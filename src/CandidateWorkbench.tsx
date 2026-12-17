@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { parseCandidate, quantumCircuitSource } from './candidates'
+import { parseCandidate } from './candidates'
+import { candidateCircuit } from './candidateCircuit'
+import type { CandidateCircuit } from './candidateCircuit'
 import { previewProblem, readProblemSpec } from './problems'
 import { exportProblemLean } from './problemLean'
 import { CandidateProof } from './CandidateProof'
@@ -50,9 +52,14 @@ function inspect<T>(parse: () => T): { value?: T; error?: string } {
 }
 
 export function CandidateWorkbench({ openCircuit, onProblemChange }: {
-  openCircuit: (file: SpecFile) => void; onProblemChange: (problem: Problem | undefined) => void
+  openCircuit: (document: CandidateCircuit) => void; onProblemChange: (problem: Problem | undefined) => void
 }) {
   const [files, setFiles] = useState<SpecFile[]>([defaultProblem])
+  const documents = useRef(files)
+  function updateFiles(next: SpecFile[]) {
+    documents.current = next
+    setFiles(next)
+  }
   const [active, setActive] = useState(defaultProblem.name)
   const [problemFile, setProblemFile] = useState(defaultProblem.name)
   const [choices, setChoices] = useState(new Map<string, Map<string, boolean>>())
@@ -129,7 +136,7 @@ export function CandidateWorkbench({ openCircuit, onProblemChange }: {
       if (discardingEdits && !window.confirm('Replace the edited specifications and discard their unexported changes?')) return
       invalidate()
       for (const f of incoming) original.current.set(f.name, f.source)
-      setFiles([...keep, ...incoming].sort((a, b) => Number(isProblem(b)) - Number(isProblem(a))))
+      updateFiles([...keep, ...incoming].sort((a, b) => Number(isProblem(b)) - Number(isProblem(a))))
       showSource((newProblem ?? incoming[0]).name)
       if (newProblem) setProblemFile(newProblem.name)
     } catch (issue) { setNotice(issue instanceof Error ? issue.message : 'Unable to read the selected files.') }
@@ -205,15 +212,19 @@ export function CandidateWorkbench({ openCircuit, onProblemChange }: {
             {instances.map(value => <option key={value}>{value}</option>)}</select></label>
           <button onClick={() => {
             try {
-              const source = quantumCircuitSource(currentCandidate.value!, problem.value!, kernel, previewInstance)
-              openCircuit({ name: `${currentCandidate.value!.name}-${kernel}-${problem.value!.parameter}${previewInstance}.qspec`, source })
+              openCircuit(candidateCircuit(active, problemFile, kernel, previewInstance,
+                name => documents.current.find(f => f.name === name)!.source,
+                (name, source) => {
+                  invalidate()
+                  updateFiles(documents.current.map(f => f.name === name ? { ...f, source } : f))
+                }))
               setNotice('')
             } catch (issue) { setNotice(issue instanceof Error ? issue.message : String(issue)) }
           }}>Open in Circuit</button>
         </div>}
         <textarea key={active} aria-label={`Source for ${active}`} spellCheck={false} disabled={loading} value={current.source} onChange={event => {
           invalidate()
-          setFiles(files.map(f => f === current ? { ...f, source: event.target.value } : f))
+          updateFiles(files.map(f => f === current ? { ...f, source: event.target.value } : f))
         }} />
       </section>
       <div aria-live="polite">
