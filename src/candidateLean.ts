@@ -1,6 +1,6 @@
 import { parseCandidate } from './candidates.ts'
 import type { CandidateBlock, Width } from './candidateBlock.ts'
-import { candidateNatExpression as natural, problemLeanContract } from './problemLean.ts'
+import { candidateNatExpression as natural, problemLeanContract, solutionDefinitions } from './problemLean.ts'
 import type { ProblemSpec } from './problems.ts'
 import { Reader } from './specLanguage.ts'
 import { eliminationSpace, expressionCost, liveBits, symbolic } from './resourceCost.ts'
@@ -11,9 +11,10 @@ type Bindings = Map<string, string>
 export function exportCandidateLean(s: ProblemSpec, candidate: Candidate, machine: string, proof?: string, resourceOnly = false) {
   if (new Reader(candidate.definitions).word || candidate.helpers.size)
     throw new Error('Paired Lean proofs currently support primitive quantum blocks and inline classical expressions.')
-  const { out, aw, lw, ftype, sizes, args, binders, keyArgs, hypotheses, bounds } = problemLeanContract(s, true)
+  const contract = problemLeanContract(s, true)
+  const { out, aw, lw, ftype, sizes, args } = contract
   const width = (w: Width) => typeof w === 'number' ? String(w) : w === 'inputWidth' ? aw : `(max 1 ${lw})`
-  const compatible = new Set(bounds)
+  const compatible = new Set<string>()
   const metered = Object.keys(s.resources).length > 0
   if (resourceOnly && !metered) throw new Error('Declare a time or space bound in the problem.')
   const sampleCosts = new Map<string, { qubits: string; read: string; gates: string }>()
@@ -89,7 +90,7 @@ export function exportCandidateLean(s: ProblemSpec, candidate: Candidate, machin
     if (first.kind === 'batch') {
       const kernel = candidate.kernels.get(first.kernel)!.block!
       const read = width(kernel.registers[kernel.readout].width)
-      const rows = natural(first.count, new Map([['inputWidth', aw], ['outputWidth', `(max 1 ${lw})`]]))
+      const rows = natural(first.count, new Map([['inputWidth', width('inputWidth')], ['outputWidth', width('outputWidth')]]))
       const bits = `(${read} * ${rows})`
       const step = c ? `sampled ${block} 0 0` : `CandidateMachine.bind ${block}`
       const charge = c ? `spend (1 + ${rows} * (${c.qubits} + ${c.gates} + ${read} + 1)) (${live} + ${bits} + (if ${rows} = 0 then 0 else ${c.qubits} + ${read})) <|\n${indent}` : ''
@@ -105,22 +106,9 @@ export function exportCandidateLean(s: ProblemSpec, candidate: Candidate, machin
     program(candidate.body, new Map(), '  ', new Map()), '')
   if (metered) {
     out.push(`def run ${sizes} (f : ${ftype}) := (execution ${args} f).map Metered.outcome`, '')
-    const bigO = Object.values(s.resources).some(b => b.asymptotic)
-    const inputSize = [...s.sizes.keys()].map(n => 'p_' + n).join(' + ')
-    const limits = Object.entries(s.resources).map(([name, b]) => b.asymptotic
-      ? `(cutoff ≤ ${inputSize} → ${name} ≤ factor * (${name}Bound ${args}))`
-      : `(${name} ≤ ${name}Bound ${args})`)
-    out.push('def ResourceBounds : Prop :=', bigO ? '  ∃ factor cutoff : Nat, 0 < factor ∧' : '',
-      `  ∀ ${binders} (f : ${ftype})`, ...hypotheses,
-      `    , ${[...compatible].map(c => '(' + c + ') ∧ ').join('')}AllCosts (execution ${args} f) fun time space =>`,
-      '      ' + limits.join(' ∧ '), '')
   }
   out.push(
-    `instance ${binders} (answer : Nat) : Decidable (accepts ${keyArgs} answer) := by unfold accepts; infer_instance`, '',
-    `def ${metered ? 'Correct' : 'Solves'} : Prop := ∀ ${binders} (f : ${ftype})`, ...hypotheses,
-    `    , ${[...compatible].map(c => '(' + c + ') ∧ ').join('')}meets (run ${args} f)`,
-    `        (fun answer => decide (accepts ${keyArgs} answer)) requiredSuccess ${s.callBound ? '(some (queryBudget ' + args + '))' : 'none'}`, '',
-    ...(metered ? ['def Solves : Prop := Correct ∧ ResourceBounds', ''] : []),
+    ...solutionDefinitions(s, contract, { kind: 'candidate', compatible }),
     proof ?? (resourceOnly ? `theorem resources_verified : ResourceBounds := by\n  unfold ResourceBounds\n  first | decide | simp_all [AllCosts, execution, sampled, spend, finish, ${Object.keys(s.resources).map(name => name + 'Bound').join(', ')}]` :
       `theorem verified : Solves := by\n  unfold Solves\n  intros\n  first | solve | decide | solve | simp_all [run, meets, mass, pureAnswer, accepts, requiredSuccess${s.callBound ? ', queryBudget' : ''}]`),
     '', resourceOnly ? 'theorem checkedResources : ResourceBounds := resources_verified' : 'theorem checked : Solves := verified',

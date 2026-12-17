@@ -123,15 +123,80 @@ export function problemLeanContract(s: ProblemSpec, paired = false) {
   return { out, hypotheses, bounds, aw, lw, ftype, sizes, args, binders, keyArgs }
 }
 
+export function resourceLimitsLean(s: ProblemSpec, args: string) {
+  const bigO = Object.values(s.resources).some(b => b.asymptotic)
+  const inputSize = [...s.sizes.keys()].map(n => 'p_' + n).join(' + ')
+  const limits = Object.entries(s.resources).map(([name, b]) => b.asymptotic
+    ? `(cutoff ≤ ${inputSize} → ${name} ≤ factor * (${name}Bound ${args}))`
+    : `(${name} ≤ ${name}Bound ${args})`)
+  return { quantifier: bigO ? '  ∃ factor cutoff : Nat, 0 < factor ∧' : '', limits: limits.join(' ∧ ') }
+}
+
+function oracleClaim(s: ProblemSpec, aw: string, lw: string) {
+  const dim = (w: number | string) => w === '$address' ? aw : w === '$label' ? lw : typeof w === 'number' ? String(w) : 'p_' + w
+  const assumption = s.assumption ? [`    (hwhen : ${leanPredicate(s.assumption.formula, () => 'f', '', dim)})`] : []
+  return { assumption, goal: leanPredicate(s.claim!.formula, () => 'f', '', dim) }
+}
+
+export function exportProblemDefinitionLean(s: ProblemSpec, machine: string): string {
+  const contract = problemLeanContract(s, true)
+  const { out, hypotheses, aw, lw, ftype, binders } = contract
+  const metered = Object.keys(s.resources).length > 0
+  const sizeInputs = [...s.sizes.keys()].map(n => `(p_${n} : Nat) → `).join('')
+  out.push('open CandidateMachine', '',
+    '-- Supply the execution of a candidate built using the machine above.',
+    '-- The candidate receives the public sizes and the oracle. The grader uses the hidden value.',
+    `abbrev Execution := ${sizeInputs}${ftype} → ${metered ? 'List Metered' : 'Run'}`, '',
+    ...solutionDefinitions(s, contract, { kind: 'problem' }))
+  if (s.claim) {
+    const { assumption, goal } = oracleClaim(s, aw, lw)
+    out.push('-- Additional property of the problem oracle.', 'def OracleClaim : Prop :=',
+      `  ∀ ${binders} (f : ${ftype})`, ...hypotheses, ...assumption, `    , ${goal}`, '')
+  }
+  out.push(`end QProblem_${s.name}`, '')
+  return machine.trimEnd() + '\n\n' + out.slice(1).join('\n')
+}
+
+// The standalone contract takes an execution parameter. A paired proof refers to
+// its compiled run and must also establish each circuit width constraint.
+export function solutionDefinitions(s: ProblemSpec, contract: ReturnType<typeof problemLeanContract>,
+  target: { kind: 'problem' } | { kind: 'candidate'; compatible: ReadonlySet<string> }) {
+  const { binders, args, ftype, hypotheses, keyArgs, bounds } = contract
+  const metered = Object.keys(s.resources).length > 0
+  const standalone = target.kind === 'problem'
+  const parameter = standalone ? ' (execution : Execution)' : ''
+  const argument = standalone ? ' execution' : ''
+  const inputs = [args, 'f'].filter(Boolean).join(' ')
+  const execution = `execution ${inputs}`
+  const standaloneOutcomes = metered ? `(${execution}).map Metered.outcome` : execution
+  const outcomes = standalone ? standaloneOutcomes : `run ${inputs}`
+  const constraints = target.kind === 'candidate' ? [...new Set([...bounds, ...target.compatible])] : bounds
+  const valid = constraints.map(c => `(${c}) ∧ `).join('')
+  const forall = [`  ∀ ${binders} (f : ${ftype})`, ...hypotheses]
+  const budget = s.callBound ? `(some (queryBudget ${args}))` : 'none'
+  const lines = [
+    `instance ${binders} (answer : Nat) : Decidable (accepts ${keyArgs} answer) := by unfold accepts; infer_instance`, '',
+    `def ${metered ? 'Correct' : 'Solves'}${parameter} : Prop :=`, ...forall,
+    `    , ${valid}meets (${outcomes})`,
+    `        (fun answer => decide (accepts ${keyArgs} answer)) requiredSuccess ${budget}`, '',
+  ]
+  if (metered) {
+    const { quantifier, limits } = resourceLimitsLean(s, args)
+    lines.push(`def ResourceBounds${parameter} : Prop :=`, quantifier, ...forall,
+      `    , ${valid}AllCosts (${execution}) fun time space =>`, '      ' + limits, '',
+      `def Solves${parameter} : Prop := Correct${argument} ∧ ResourceBounds${argument}`, '')
+  }
+  return lines
+}
+
 export function exportProblemLean(s: ProblemSpec): string {
   if (!s.claim) throw new Error('Add a prove statement after the success and resource requirements.')
   const { out, hypotheses, aw, lw, ftype, binders } = problemLeanContract(s)
-  const dim = (w: number | string) => w === '$address' ? aw : w === '$label' ? lw : typeof w === 'number' ? String(w) : 'p_' + w
+  const { assumption, goal } = oracleClaim(s, aw, lw)
   out.push('', '-- Oracle property. The selected candidate carries the success and resource obligations.',
-    `theorem claim ${binders} (f : ${ftype})`, ...hypotheses)
-  if (s.assumption) out.push(`    (hwhen : ${leanPredicate(s.assumption.formula, () => 'f', '', dim)})`)
+    `theorem claim ${binders} (f : ${ftype})`, ...hypotheses, ...assumption)
   const simp = s.rule.kind === 'relation' ? 'promise' : 'promise, key'
-  out.push(`    : ${leanPredicate(s.claim.formula, () => 'f', '', dim)} := by`,
+  out.push(`    : ${goal} := by`,
     `  simp only [${simp}] at hf`, '  try simp at *',
     '  all_goals first',
     '  | solve | simp (disch := first | omega | apply Nat.dvd_of_mod_eq_zero; assumption) [hf, BitVec.toNat_ofNat, Nat.pow_succ, Nat.mod_mod_of_dvd, Nat.add_mod_left, Nat.mod_eq_of_lt, if_pos, if_neg, *]',

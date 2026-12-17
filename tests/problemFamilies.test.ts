@@ -2,13 +2,43 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { exportProblemLean } from '../src/problemLean.ts'
+import { exportProblemDefinitionLean, exportProblemLean } from '../src/problemLean.ts'
 import { acceptsAnswer, parseProblem, readProblemSpec } from '../src/problems.ts'
 
 const family = (name: string) => readFileSync(new URL('../examples/families/' + name + '.qproblem', import.meta.url), 'utf8')
 const specialize = (source: string, n: number) => source.replace(/preview \d+/, 'preview ' + n)
 const lean = (source: string) => exportProblemLean(readProblemSpec(source))
 const families = ['grover', 'shor-period', 'dihedral']
+const machine = readFileSync(new URL('../lean/CandidateMachine.lean', import.meta.url), 'utf8')
+const definition = (source: string) => exportProblemDefinitionLean(readProblemSpec(source), machine)
+const simon = readFileSync(new URL('../examples/simon/xor-mask.qproblem', import.meta.url), 'utf8')
+
+test('the standalone problem states the candidate obligations without a candidate, preview or oracle claim', () => {
+  const source = definition(simon)
+  assert.equal(source, definition(specialize(simon, 80)))
+  assert.match(source, /abbrev Execution := \(p_n : Nat\) → \(BitVec p_n → BitVec p_n\) → List Metered/)
+  assert.match(source, /def Solves \(execution : Execution\) : Prop := Correct execution ∧ ResourceBounds execution/)
+  assert.match(source, /∃ factor cutoff : Nat/)
+  assert.doesNotMatch(source, /Candidate_FourierRecovery|theorem verified|sorry/)
+  assert.match(definition(family('grover')), /def OracleClaim : Prop/)
+})
+
+test('Lean checks standalone definitions and distinguishes two proposed executions of a fixed problem', {skip: !process.env.LEAN}, () => {
+  const check = (input: string) => spawnSync(process.env.LEAN!, ['--stdin'], {input, encoding: 'utf8'})
+  for (const spec of [simon, family('grover')]) {
+    const result = check(definition(spec))
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+  }
+  const fixed = definition('problem Fixed { given oracle f : 0..1 -> 0..1 find k in 0..0 f(x) = 0 success >= 1 }')
+  for (const answer of [0, 1]) {
+    const result = check(fixed + '\nopen CandidateMachine QProblem_Fixed\n' +
+      `example : Solves (fun _ => pureAnswer ${answer}) := by\n` +
+      '  intro k f hlo hhi hf hrange\n  have hk : k = 0 := by omega\n  subst k\n' +
+      '  simp [meets, pureAnswer, mass, requiredSuccess, accepts]\n')
+    assert.equal(result.status, answer, result.stdout + result.stderr)
+    if (answer) assert.match(result.stdout, /⊢ False/)
+  }
+})
 
 test('family previews instantiate the marked address, residue classes and reflection cosets', () => {
   for (const n of [1, 2, 3, 4]) {

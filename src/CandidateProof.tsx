@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { SpecFile } from './candidateWorker'
 import type { ProblemSpec } from './problems'
 import { parseCandidate } from './candidates'
+import { downloadText } from './downloadText'
 import { exportCandidateLean } from './candidateLean'
 import machine from '../lean/CandidateMachine.lean?raw'
 
@@ -64,12 +65,8 @@ export function CandidateProof({ problem, candidate, spec }: { problem: SpecFile
     } finally { if (!controller.signal.aborted) setRunning(undefined) }
   }
   function download(source: string) {
-    const url = URL.createObjectURL(new Blob([source], { type: 'text/plain' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = candidate.name.replace(/\.qcandidate$/i, '') + '-' + problem.name.replace(/\.qproblem$/i, '') + (resources ? '-resources.lean' : '.lean')
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    const pair = candidate.name.replace(/\.qcandidate$/i, '') + '-' + problem.name.replace(/\.qproblem$/i, '')
+    downloadText(pair + (resources ? '-resources.lean' : '.lean'), source)
   }
   return <section className="candidate-results pair-proof" aria-label="Lean verification">
     <h2>Lean verification</h2>

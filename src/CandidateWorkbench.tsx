@@ -3,8 +3,10 @@ import { parseCandidate } from './candidates'
 import { candidateCircuit } from './candidateCircuit'
 import type { CandidateCircuit } from './candidateCircuit'
 import { previewProblem, readProblemSpec } from './problems'
-import { exportProblemLean } from './problemLean'
+import { exportProblemDefinitionLean, exportProblemLean } from './problemLean'
+import machine from '../lean/CandidateMachine.lean?raw'
 import { CandidateProof } from './CandidateProof'
+import { downloadText } from './downloadText'
 import type { Problem } from './problems'
 import VerificationWorker from './candidateWorker?worker'
 import type { Report, SpecFile } from './candidateWorker'
@@ -142,20 +144,18 @@ export function CandidateWorkbench({ openCircuit, onProblemChange }: {
     } catch (issue) { setNotice(issue instanceof Error ? issue.message : 'Unable to read the selected files.') }
     finally { setLoading(false) }
   }
-  function download(lean = false) {
+  function download(kind: 'source' | 'problem' | 'claim' = 'source') {
     let source = current.source
-    if (lean) {
-      if (!problem.spec?.claim || current !== problem.file) return
-      try { source = exportProblemLean(problem.spec) }
-      catch (issue) { setNotice(issue instanceof Error ? issue.message : String(issue)); return }
+    let filename = current.name
+    if (kind !== 'source') {
+      if (!problem.spec) return
+      try {
+        source = kind === 'problem' ? exportProblemDefinitionLean(problem.spec, machine) : exportProblemLean(problem.spec)
+        filename = problem.file.name.replace(/\.qproblem$/i, kind === 'problem' ? '-problem.lean' : '.lean')
+      } catch (issue) { setNotice(issue instanceof Error ? issue.message : String(issue)); return }
     }
-    const url = URL.createObjectURL(new Blob([source], { type: 'text/plain' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = lean ? current.name.replace(/\.qproblem$/i, '.lean') : current.name
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-    if (!lean) original.current.set(current.name, current.source)
+    downloadText(filename, source)
+    if (kind === 'source') original.current.set(current.name, current.source)
   }
   return <main className="verification">
     <header className="verification-head"><h1>Candidate verification</h1>
@@ -179,6 +179,7 @@ export function CandidateWorkbench({ openCircuit, onProblemChange }: {
           if (isProblem(current)) showSource(event.target.value)
         }}>{problems.map(p => <option key={p.file.name} value={p.file.name}>{p.file.name}</option>)}</select></label>
         <button disabled={loading} aria-pressed={active === problemFile} onClick={() => showSource(problemFile)}>View problem</button>
+        <button disabled={loading || !problem.spec} onClick={() => download('problem')}>Export problem (Lean)</button>
       </div>
       <fieldset disabled={loading}><legend>Candidates to check</legend>
         {candidates.map(c => <div className="candidate-choice" key={c.file.name}>
@@ -197,8 +198,8 @@ export function CandidateWorkbench({ openCircuit, onProblemChange }: {
       <section className="verification-editor"><div className="actions source-actions">
         <h2>{current.name}</h2>
         <button onClick={() => download()}>Export file</button>
-        {isProblem(current) && <button disabled={!problem.spec?.claim || current !== problem.file}
-          onClick={() => download(true)}>Export Lean</button>}
+        {current === problem.file && problem.spec?.claim &&
+          <button onClick={() => download('claim')}>Export oracle claim (Lean)</button>}
       </div>
         {current === problem.file && problem.spec?.claim && <p>Lean claim · {problem.spec.claim.text}
           {problem.spec.assumption && ` when ${problem.spec.assumption.text}`}

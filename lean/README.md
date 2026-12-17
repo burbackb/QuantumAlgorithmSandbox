@@ -10,6 +10,8 @@ npm run proof -- examples/oracle-sampling/hidden-label.qproblem examples/oracle-
 
 ## Writing a proof
 
+Use **Export problem (Lean)** beside the problem selector to start with just the problem. The standalone file defines the machine, the permitted oracle and hidden values, the acceptance rule, and `Solves execution` for a proposed execution. It includes the declared success probability, query budget and resource bounds. The candidate receives the public sizes and the oracle. The hidden value appears only in the specification. For an LLM working with the workbench, ask for a `.qcandidate`, then select that candidate to generate its goal and check its machine execution. A separately declared oracle claim is available under **Export oracle claim (Lean)**.
+
 With **Automatic** selected, **Export goal** downloads the statement for the current candidate and problem with the automatic tactic attempt. With a named proof selected, **Export proof** includes that proof's lemmas and final theorem. Both produce the standalone source used by **Check in Lean** for the same selections.
 
 Run `lean exported.lean` to check the downloaded file and print the target theorem’s axiom dependencies. From this repository, `npm run proof -- exported.lean` also applies the workbench’s axiom allowlist. The local server and the CLI start the executable named by `LEAN` (default `lean` on PATH), and send the generated source on standard input.

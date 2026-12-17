@@ -257,7 +257,8 @@ function compileCandidate(source: string, problem: Problem) {
     const program = parseQSpec(kernel.declaration, undefined, undefined, preview)
     kernels.set(name, compileKernel(program, kernel.param, problem))
   }
-  return { ...candidate, kernels }
+  const dimensions = new Map([['inputWidth', Math.log2(preview.table.length)], ['outputWidth', preview.outputWidth]])
+  return { ...candidate, kernels, dimensions }
 }
 
 function checkInstance(candidate: ReturnType<typeof compileCandidate>, problem: Problem, instance: number) {
@@ -285,8 +286,7 @@ function checkInstance(candidate: ReturnType<typeof compileCandidate>, problem: 
           }
           invariant &&= kernel.invariant
           if (statement.kind === 'batch') {
-            const dims = new Map([['inputWidth', Math.log2(problem.size)], ['outputWidth', Math.max(1, Math.ceil(Math.log2(problem.labels)))]])
-            const count = evaluate(statement.count, dims, new Map())
+            const count = evaluate(statement.count, candidate.dimensions, new Map())
             const histories = sampleHistories(probabilities, count, 100000 - next.length)
             const bits = kernel.readWidth * count
             const widths = new Map(branch.widths).set(statement.name, bits)

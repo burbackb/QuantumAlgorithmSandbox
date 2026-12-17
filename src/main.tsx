@@ -15,6 +15,7 @@ import type { TimeStep } from './timeGrid'
 import { StepHandle } from './StepHandle'
 import { basisResizeHint, useBasisColumn } from './useBasisColumn'
 import { CandidateWorkbench } from './CandidateWorkbench'
+import { downloadText } from './downloadText'
 import type { CandidateCircuit } from './candidateCircuit'
 import './style.css'
 
@@ -358,14 +359,9 @@ function App() {
     if (lean && !current.current?.proofCircuit) return
     const source = lean ? exportLean(current.current!.proofCircuit!) : linked?.mode === 'family'
       ? linked.document.candidateSource() : editorRef.current!.getValue()
-    const url = URL.createObjectURL(new Blob([source], { type: 'text/plain' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = lean ? fileName.replace(/(?:\.qspec)?$/i, '.lean') : fileName
-    link.click()
+    downloadText(lean ? fileName.replace(/(?:\.qspec)?$/i, '.lean') : fileName, source)
     if (lean) setNotice('Lean file exported. Run Lean to check the claim.')
     else savedSource.current = source
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   function history(action: 'undo' | 'redo') {
